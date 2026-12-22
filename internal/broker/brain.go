@@ -148,9 +148,18 @@ func (b *Broker) recordAttachmentLocked(p core.Principal, f Filter) {
 	b.pruneAttachLocked(b.now())
 }
 
+// claimableForLocked lists the claimable sessions p may serve: the 10 that
+// have waited longest, longest first, ties by session id. All of them are
+// sorted before the cut, so the order of b.sessions (a map) never decides
+// which sessions an agent sees.
 func (b *Broker) claimableForLocked(p core.Principal, f Filter) []SessionSummary {
+	const limit = 10
 	now := b.now()
-	var out []SessionSummary
+	type candidate struct {
+		sum     SessionSummary
+		created time.Time
+	}
+	var cands []candidate
 	for _, s := range b.sessions {
 		b.expireLeaseLocked(s, now)
 		t := s.turn
@@ -169,7 +178,7 @@ func (b *Broker) claimableForLocked(p core.Principal, f Filter) []SessionSummary
 		if b.authLocked(p, s) != nil {
 			continue
 		}
-		out = append(out, SessionSummary{
+		cands = append(cands, candidate{SessionSummary{
 			Session:     s.id,
 			Role:        s.role,
 			TaskID:      s.taskID,
@@ -177,12 +186,18 @@ func (b *Broker) claimableForLocked(p core.Principal, f Filter) []SessionSummary
 			Summary:     summaryOf(s),
 			WaitingSecs: int(now.Sub(t.createdAt) / time.Second),
 			Route:       s.route,
-		})
-		if len(out) >= 10 {
-			break
-		}
+		}, t.createdAt})
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].WaitingSecs > out[j].WaitingSecs })
+	sort.Slice(cands, func(i, j int) bool {
+		if !cands[i].created.Equal(cands[j].created) {
+			return cands[i].created.Before(cands[j].created)
+		}
+		return cands[i].sum.Session < cands[j].sum.Session
+	})
+	var out []SessionSummary
+	for _, c := range cands[:min(len(cands), limit)] {
+		out = append(out, c.sum)
+	}
 	return out
 }
 
