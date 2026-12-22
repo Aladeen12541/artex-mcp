@@ -54,6 +54,7 @@ The messages below are the ones artex-mcp actually returns. `%d`-style placehold
 | `tool_calls[<i>] "<name>" was not offered this turn; offered: <list>` | Use a name from the list. The turn stays open. |
 | `tool_calls[<i>].arguments must be a JSON object, or a string holding one` | Send `arguments` as a JSON object (preferred), or as a string that holds one. The turn stays open. |
 | `brain_reply: <field> must be <shape>` / `brain_reply: "<field>" is not a brain_reply argument` / `brain_reply: session and lease are required` | Fix the named `brain_reply` field; the value you sent is not repeated. |
+| `brain_reply: tool_calls[<i>].name must be a string` / `brain_reply: tool_calls[<i>] must be an object` / `brain_reply: "<field>" is not a field of tool_calls[<i>]` | Send each tool call as an object with `name` (a string) and `arguments`, and nothing else. |
 | `tool_calls[<i>] "<name>": arguments are not valid JSON: …` / `… arguments must be a JSON object` | Send `arguments` as a JSON object. |
 | `tool_calls[<i>] "<name>": arguments do not match schema: …` | Read `brain_tool_schema(session, ["<name>"])` and fix the arguments. Use `force: true` only when the schema itself is wrong. |
 | `tool_calls[<i>] "<name>": cannot compile tool schema: …` | ARTEX sent a broken schema. `force: true` skips the schema check. |

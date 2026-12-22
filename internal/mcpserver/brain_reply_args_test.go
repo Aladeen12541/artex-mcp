@@ -195,6 +195,9 @@ func TestBrainReplyRefusalsDoNotEchoValues(t *testing.T) {
 		{map[string]any{"session": "s", "lease": "l", "tool_calls": []map[string]any{{"name": "Bash", "arguments": "[\"" + secret + "\"]"}}}, "tool_calls[0].arguments must be a JSON object"},
 		{map[string]any{"session": "s", "lease": "l", "tool_calls": []map[string]any{{"name": "Bash", "arguments": 4711}}}, "tool_calls[0].arguments must be a JSON object"},
 		{map[string]any{"session": "s", "lease": "l", "tool_calls": []map[string]any{{"arguments": map[string]any{"x": secret}}}}, "tool_calls[0].name is required"},
+		{map[string]any{"session": "s", "lease": "l", "tool_calls": []any{map[string]any{"name": "Bash"}, map[string]any{"name": 4711}}}, "tool_calls[1].name must be a string"},
+		{map[string]any{"session": "s", "lease": "l", "tool_calls": []any{4711}}, "tool_calls[0] must be an object"},
+		{map[string]any{"session": "s", "lease": "l", "tool_calls": map[string]any{"name": secret}}, "tool_calls must be an array"},
 		{map[string]any{"session": []any{secret}, "lease": "l"}, "session must be a string"},
 		{map[string]any{"session": "s", "lease": "l", "wait_s": secret}, "wait_s must be an integer"},
 		{map[string]any{"session": "s", "lease": "l", "extra": secret}, `"extra" is not a brain_reply argument`},
@@ -217,6 +220,40 @@ func TestBrainReplyRefusalsDoNotEchoValues(t *testing.T) {
 		"tool_calls": []map[string]any{{"name": "Bash", "arguments": map[string]any{"command": "id"}}}})
 	if err != nil || !res.IsError || !strings.Contains(res.Text, "unknown session") {
 		t.Errorf("well-formed reply to an unknown session: %v %s", err, res.Describe())
+	}
+}
+
+// decodeBrainReply names the same argument path on every Go version:
+// encoding/json's error path holds an array index only from Go 1.27 on
+// ("tool_calls.1.name" there, "tool_calls.name" before), so the index comes
+// from decodeBrainReply itself.
+func TestDecodeBrainReplyPaths(t *testing.T) {
+	cases := []struct{ raw, path, msg string }{
+		{`{"session":"s","lease":"l","tool_calls":[{"name":"a"},{"name":true}]}`, "/tool_calls/1/name", "brain_reply: tool_calls[1].name must be a string"},
+		{`{"session":"s","lease":"l","tool_calls":[3]}`, "/tool_calls/0", "brain_reply: tool_calls[0] must be an object"},
+		{`{"session":"s","lease":"l","tool_calls":{"name":"x"}}`, "/tool_calls", "brain_reply: tool_calls must be an array"},
+		{`{"session":"s","lease":"l","tool_calls":[{"name":"a","bogus":1}]}`, "", `brain_reply: "bogus" is not a field of tool_calls[0]`},
+		{`{"session":"s","lease":"l","tool_calls":[{"arguments":{}}]}`, "/tool_calls/0/name", "brain_reply: tool_calls[0].name is required"},
+		{`{"session":5,"lease":"l"}`, "/session", "brain_reply: session must be a string"},
+		{`{"session":"s","lease":"l","wait_s":"x"}`, "/wait_s", "brain_reply: wait_s must be an integer"},
+		{`{"session":"s","lease":"l","bogus":1}`, "", `brain_reply: "bogus" is not a brain_reply argument`},
+		{`[]`, "", "brain_reply: the arguments must be a JSON object"},
+		{`{"session":"s"`, "", "brain_reply: the arguments are not valid JSON"},
+		{``, "", "brain_reply: session and lease are required"},
+	}
+	for _, c := range cases {
+		_, path, err := decodeBrainReply(json.RawMessage(c.raw))
+		if path != c.path || err == nil || err.Error() != c.msg {
+			t.Errorf("decodeBrainReply(%s) = %q, %v; want %q, %q", c.raw, path, err, c.path, c.msg)
+		}
+	}
+	in, path, err := decodeBrainReply(json.RawMessage(`{"session":"s","lease":"l","tool_calls":[{"name":"a","arguments":{"k":1}},null]}`))
+	if err == nil || path != "/tool_calls/1/name" {
+		t.Errorf("a null tool call: %q, %v; want /tool_calls/1/name and an error", path, err)
+	}
+	in, path, err = decodeBrainReply(json.RawMessage(`{"session":"s","lease":"l","tool_calls":[{"name":"a","arguments":{"k":1}}]}`))
+	if err != nil || path != "" || len(in.ToolCalls) != 1 || in.ToolCalls[0].Name != "a" || string(in.ToolCalls[0].Arguments) != `{"k":1}` {
+		t.Errorf("well-formed reply: %+v %q %v", in, path, err)
 	}
 }
 

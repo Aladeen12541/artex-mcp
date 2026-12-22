@@ -351,7 +351,22 @@ func (s *Server) brainReplyRaw(ctx context.Context, req *mcp.CallToolRequest) (*
 // and decodes them. Errors name the field and the expected shape, never the
 // value; path is the JSON pointer of the argument at fault, for the audit
 // ("" when there is no argument to name).
+//
+// The tool calls are checked one at a time first, so that the index of the
+// one at fault comes from here: encoding/json's error path holds it only
+// from Go 1.27 on ("tool_calls.1.name", before that "tool_calls.name"), and
+// neither the audit path nor the error may depend on the Go version.
 func decodeBrainReply(raw json.RawMessage) (in brainReplyIn, path string, err error) {
+	var calls struct {
+		ToolCalls []json.RawMessage `json:"tool_calls"`
+	}
+	if json.Unmarshal(raw, &calls) == nil { // else the full decode below says why
+		for i, rc := range calls.ToolCalls {
+			if path, err := decodeToolCall(rc, i); err != nil {
+				return in, path, err
+			}
+		}
+	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&in); err != nil {
@@ -380,9 +395,33 @@ func decodeBrainReply(raw json.RawMessage) (in brainReplyIn, path string, err er
 	return in, "", nil
 }
 
-// fieldPointer turns encoding/json's dotted field path ("tool_calls.0.name",
-// argument names and indices) into a JSON pointer, up to the first part that
-// is neither.
+// decodeToolCall checks tool_calls[i] on its own, so that its errors and
+// path carry the index i. Like decodeBrainReply it never repeats a value.
+func decodeToolCall(raw json.RawMessage, i int) (path string, err error) {
+	var c toolCallIn
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	err = dec.Decode(&c)
+	if err == nil {
+		return "", nil
+	}
+	at := fmt.Sprintf("/tool_calls/%d", i)
+	var te *json.UnmarshalTypeError
+	switch {
+	case errors.As(err, &te) && te.Field != "":
+		return at + fieldPointer(te.Field), fmt.Errorf("brain_reply: tool_calls[%d].%s must be %s", i, te.Field, shapeOf(te.Type))
+	case errors.As(err, &te):
+		return at, fmt.Errorf("brain_reply: tool_calls[%d] must be an object", i)
+	case strings.HasPrefix(err.Error(), "json: unknown field "):
+		return "", fmt.Errorf("brain_reply: %s is not a field of tool_calls[%d]", strings.TrimPrefix(err.Error(), "json: unknown field "), i)
+	default:
+		return at, fmt.Errorf("brain_reply: tool_calls[%d] is not valid JSON", i)
+	}
+}
+
+// fieldPointer turns encoding/json's dotted field path ("wait_s", or from
+// Go 1.27 on "tool_calls.0.name": argument names and indices) into a JSON
+// pointer, up to the first part that is neither.
 func fieldPointer(field string) string {
 	var segs []string
 	for _, seg := range strings.Split(field, ".") {
