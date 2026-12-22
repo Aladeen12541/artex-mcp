@@ -43,22 +43,24 @@ const (
        n.created_at, n.updated_at, n.completed_at, n.last_heartbeat_at
   FROM brain_ro.nodes n
  WHERE n.task_id = $1 AND n.kind = 'intent' AND (cardinality($2::text[]) = 0 OR n.state = ANY($2::text[]))
+   AND ($3::bigint = 0 OR n.id < $3::bigint)
  ORDER BY n.id DESC
- LIMIT $3`
+ LIMIT $4`
 
 	qFacts = `SELECT n.id, n.state, COALESCE(n.origin, ''),
        left(COALESCE(n.payload->>'summary', ''), 300),
-       COALESCE(n.payload->>'source', ''), COALESCE(n.payload->>'provenance', ''),
-       CASE WHEN jsonb_typeof(n.payload->'provenance_activity_id') = 'number'
-             AND (n.payload->>'provenance_activity_id')::numeric BETWEEN 1 AND 9223372036854775806
-            THEN (n.payload->>'provenance_activity_id')::numeric::bigint END,
+       COALESCE(n.payload->>'source', ''), COALESCE(n.payload->>'provenance', ''), p.id,
        COALESCE(n.payload->>'confidence', ''),
        (SELECT min(e.src_id) FROM brain_ro.edges e WHERE e.task_id = n.task_id AND e.dst_id = n.id AND e.rel = 'yields'),
-       n.created_at
+       COALESCE(a.kind, ''), n.created_at
   FROM brain_ro.nodes n
- WHERE n.task_id = $1 AND n.kind = 'fact'
+  CROSS JOIN LATERAL (SELECT CASE WHEN jsonb_typeof(n.payload->'provenance_activity_id') = 'number'
+             AND (n.payload->>'provenance_activity_id')::numeric BETWEEN 1 AND 9223372036854775806
+            THEN (n.payload->>'provenance_activity_id')::numeric::bigint END AS id) p
+  LEFT JOIN brain_ro.activity a ON a.task_id = n.task_id AND a.id = p.id
+ WHERE n.task_id = $1 AND n.kind = 'fact' AND ($2::bigint = 0 OR n.id < $2::bigint)
  ORDER BY n.id DESC
- LIMIT $2`
+ LIMIT $3`
 
 	qGoals = `SELECT n.id, n.state, COALESCE(n.origin, ''),
        COALESCE(n.payload->>'text', ''), COALESCE(n.payload->>'vulnclass', ''),
@@ -82,17 +84,22 @@ const (
                        FROM brain_ro.findings f
                       WHERE f.task_id = n.task_id AND f.node_id = n.id
                       ORDER BY f.id DESC LIMIT 1) f ON true
- WHERE n.task_id = $1 AND n.kind = 'finding'
+ WHERE n.task_id = $1 AND n.kind = 'finding' AND ($2::bigint = 0 OR n.id < $2::bigint)
  ORDER BY n.id DESC
- LIMIT $2`
+ LIMIT $3`
 
-	qActivitySince = `SELECT a.id, COALESCE(a.node_id, 0), COALESCE(a.worker, ''), COALESCE(a.kind, ''),
+	activityCols = `SELECT a.id, COALESCE(a.node_id, 0), COALESCE(a.worker, ''), COALESCE(a.kind, ''),
        COALESCE(a.tool, ''), COALESCE(a.tool_use_id, ''), a.is_error, COALESCE(a.summary, ''), a.main_seg,
        a.input_tokens, a.output_tokens, a.cache_read_tokens, a.cache_write_tokens,
        COALESCE(a.detail_bytes, 0), a.created_at
   FROM brain_ro.activity a
- WHERE a.task_id = $1 AND a.id > $2
+`
+	qActivitySince = activityCols + ` WHERE a.task_id = $1 AND a.id > $2
  ORDER BY a.id
+ LIMIT $3`
+
+	qActivityBefore = activityCols + ` WHERE a.task_id = $1 AND ($2::bigint = 0 OR a.id < $2::bigint)
+ ORDER BY a.id DESC
  LIMIT $3`
 
 	qNode = `SELECT n.id, n.kind, n.state, n.priority, COALESCE(n.origin, ''), COALESCE(n.owner, ''),
@@ -111,7 +118,7 @@ const (
 // perTaskQueries lists every query that must filter by the caller's task.
 var perTaskQueries = map[string]string{
 	"task": qTask, "progress": qProgress, "intents": qIntents, "facts": qFacts, "goals": qGoals,
-	"finding nodes": qFindingNodes, "activity": qActivitySince, "node": qNode, "edges": qEdges,
+	"finding nodes": qFindingNodes, "activity": qActivitySince, "activity page": qActivityBefore, "node": qNode, "edges": qEdges,
 }
 
 // ErrNotFound is returned when a task or node does not exist (or belongs to
@@ -225,12 +232,12 @@ type Intent struct {
 	LastHeartbeatAt *time.Time
 }
 
-// Intents lists a task's intents, newest first, optionally only in the
-// given states.
-func (d *DB) Intents(ctx context.Context, taskID int64, states []string, limit int) ([]Intent, error) {
+// Intents lists a task's intents, newest first, optionally only in the given
+// states; before pages back from an intent id (0 starts at the newest).
+func (d *DB) Intents(ctx context.Context, taskID int64, states []string, before int64, limit int) ([]Intent, error) {
 	var out []Intent
 	err := d.withConn(ctx, "intents", func(c *pgx.Conn) error {
-		rows, err := c.Query(ctx, qIntents, taskID, nonNil(states), clamp(limit))
+		rows, err := c.Query(ctx, qIntents, taskID, nonNil(states), before, clamp(limit))
 		if err != nil {
 			return err
 		}
@@ -254,23 +261,25 @@ type Fact struct {
 	Source               string
 	Provenance           string // "recorded_activity" when tied to an activity row
 	ProvenanceActivityID int64  // 0 if none
+	ProvenanceKind       string // the kind of that activity row (tool_result, tool_use, …); "" if none
 	Confidence           string
 	IntentID             int64 // the intent that yielded it; 0 if none
 	CreatedAt            time.Time
 }
 
-// Facts lists a task's facts, newest first.
-func (d *DB) Facts(ctx context.Context, taskID int64, limit int) ([]Fact, error) {
+// Facts lists a task's facts, newest first; before pages back from a fact id
+// (0 starts at the newest).
+func (d *DB) Facts(ctx context.Context, taskID, before int64, limit int) ([]Fact, error) {
 	var out []Fact
 	err := d.withConn(ctx, "facts", func(c *pgx.Conn) error {
-		rows, err := c.Query(ctx, qFacts, taskID, clamp(limit))
+		rows, err := c.Query(ctx, qFacts, taskID, before, clamp(limit))
 		if err != nil {
 			return err
 		}
 		out, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (Fact, error) {
 			var f Fact
 			var act, intent *int64
-			err := r.Scan(&f.ID, &f.State, &f.Origin, &f.Summary, &f.Source, &f.Provenance, &act, &f.Confidence, &intent, &f.CreatedAt)
+			err := r.Scan(&f.ID, &f.State, &f.Origin, &f.Summary, &f.Source, &f.Provenance, &act, &f.Confidence, &intent, &f.ProvenanceKind, &f.CreatedAt)
 			f.ProvenanceActivityID, f.IntentID = derefInt64(act), derefInt64(intent)
 			return f, err
 		})
@@ -329,11 +338,12 @@ type FindingNode struct {
 	CreatedAt          time.Time
 }
 
-// FindingNodes lists a task's finding nodes, newest first.
-func (d *DB) FindingNodes(ctx context.Context, taskID int64, limit int) ([]FindingNode, error) {
+// FindingNodes lists a task's finding nodes, newest first; before pages back
+// from a node id (0 starts at the newest).
+func (d *DB) FindingNodes(ctx context.Context, taskID, before int64, limit int) ([]FindingNode, error) {
 	var out []FindingNode
 	err := d.withConn(ctx, "finding nodes", func(c *pgx.Conn) error {
-		rows, err := c.Query(ctx, qFindingNodes, taskID, clamp(limit))
+		rows, err := c.Query(ctx, qFindingNodes, taskID, before, clamp(limit))
 		if err != nil {
 			return err
 		}
@@ -371,9 +381,19 @@ type Activity struct {
 
 // ActivitySince returns a task's activity rows with id > afterID, oldest first.
 func (d *DB) ActivitySince(ctx context.Context, taskID, afterID int64, limit int) ([]Activity, error) {
+	return d.activity(ctx, qActivitySince, taskID, afterID, limit)
+}
+
+// ActivityBefore returns a task's activity rows, newest first; before pages
+// back from an activity id (0 starts at the newest).
+func (d *DB) ActivityBefore(ctx context.Context, taskID, before int64, limit int) ([]Activity, error) {
+	return d.activity(ctx, qActivityBefore, taskID, before, limit)
+}
+
+func (d *DB) activity(ctx context.Context, query string, taskID, id int64, limit int) ([]Activity, error) {
 	var out []Activity
 	err := d.withConn(ctx, "activity", func(c *pgx.Conn) error {
-		rows, err := c.Query(ctx, qActivitySince, taskID, afterID, clamp(limit))
+		rows, err := c.Query(ctx, query, taskID, id, clamp(limit))
 		if err != nil {
 			return err
 		}

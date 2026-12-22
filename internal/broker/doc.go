@@ -14,12 +14,20 @@
 //	case DispStream:                       // commit 200+SSE, then read pend.Signals()
 //	case DispUpstream:                     // on_absent=upstream / uncommitted release → passthrough
 //	case DispFail:                         // on_absent=fail → 503
-//	case DispCancelled:                    // ARTEX disconnected before commit
+//	case DispCancelled:                    // ARTEX is gone, or another connection has the turn
 //	}
 //	sig := <-pend.Signals()                // after commit: SigReply | SigUpstream | SigAbort
+//	pend.Delivered()                       // the reply is written to ARTEX in full
 //
-// pend.Orphan() is called if ARTEX's context is cancelled; the turn is held for
-// OrphanGrace (so an identical retry can revive it) then cancelled.
+// A Pending is one connection's handle on a turn. pend.Orphan() is called if
+// ARTEX's context is cancelled or a write to it fails; the turn is held for
+// OrphanGrace, so that an identical retry can take it over, then cancelled. A
+// retry moves the turn to its own connection: the old one gets SigAbort, and
+// its Orphan does nothing. A reply that was not Delivered is kept and sent on
+// the retry.
+//
+// NoteUpstream(session) tells the broker that the model port sent a request of
+// the session to the upstream: the holder's lease ends, with a reason.
 //
 // # Agent side
 //
@@ -27,7 +35,15 @@
 // matching principal for an agent:<label> route. A lease is bound to the
 // principal ID, never the label. Every Wait, Reply, Read and ToolSchema call of
 // the lease holder renews the lease, and it cannot expire while the holder is
-// waiting inside Wait or Reply; LeaseTTL of silence loses it.
+// waiting inside Wait or Reply; LeaseTTL of silence loses it. A lease also ends
+// when its holder may no longer serve the session (its access was withdrawn, or
+// the next turn is routed to another agent), and when the session is over for it: a
+// cancelled turn, or a session that moved to the upstream. Wait and Answer then
+// return "cancelled" with the reason, and Release(queue) succeeds.
+//
+// An agent is present, so that a new turn waits for it, for AttachWindow after
+// a Next call and for as long as it holds a live lease. The filters of its
+// latest Next calls say what it serves.
 //
 //	Next(ctx, p, Filter{TaskID, Roles}, wait) ([]SessionSummary, error)
 //	    Records attachment; returns up to 10 claimable sessions (session id, role,
@@ -46,8 +62,12 @@
 //	    answers the turn the holder last saw (claim view, delta view or Read):
 //	    if the pending turn changed since, it is refused ("turn changed: …")
 //	    and nothing reaches ARTEX.
+//	Answer(p, session, lease, Reply) (WaitResult, error)
+//	    The first half of Reply: delivers without waiting. Kind is "cancelled"
+//	    when the turn was gone and nothing was delivered.
 //	Wait(ctx, p, session, lease, wait) (WaitResult, error)
-//	    Same tail as Reply, without delivering.
+//	    The second half: waits for the next turn. A turn the holder has not
+//	    answered is returned again at once, with Repeat set.
 //	Release(ctx, p, session, lease, to "queue"|"upstream") error
 //	    Drops the lease. queue: the pending turn goes back to the queue for any
 //	    eligible agent. upstream: the pending turn goes to the upstream
@@ -61,15 +81,20 @@
 // pending messages (paged with brain_read pointers when too large) and every
 // pointer always stay.
 //
-// WaitResult.Kind is one of: "delta" (Text is the next view), "running"
-// (InFlight lists the tool calls ARTEX is executing), "ended" (a text-only reply
-// with no follow-up within EndedGrace), or "cancelled" (Reason set).
+// WaitResult.Kind is one of: "delta" (Text is the next view; Repeat says the
+// holder has seen that turn before), "running" (InFlight lists the tool calls
+// ARTEX is executing, Since how long ago the last answer was), "ended" (a
+// text-only reply with no follow-up within EndedGrace), or "cancelled" (Reason
+// set; the lease is over). Waiting counts the other sessions the holder could
+// claim.
 //
 // # Routing and status
 //
 //	SetRoute(ctx, p, task, routes map[core.Role]string, onAbsent) (map[core.Role]string, error)
 //	    Persists per-task, per-role overrides via core.RouteStore (operator grant
 //	    required). "default" removes an override; on_absent sets the task-wide value.
+//	    A refused call stores nothing. The task's turns that no agent has claimed
+//	    follow the new route at once.
 //	RouteFor(task, role) (route, onAbsent string, ok bool)
 //	    The override the model port consults during route resolution.
 //	Pinned(session) bool

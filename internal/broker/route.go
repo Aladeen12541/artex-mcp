@@ -3,6 +3,8 @@ package broker
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"time"
 
@@ -38,65 +40,153 @@ func (b *Broker) RouteFor(taskID int64, role core.Role) (route, onAbsent string,
 	return route, onAbsent, ok
 }
 
-// SetRoute applies brain_route: it persists the overrides and updates memory.
-// routes maps a role to upstream|agent|agent:<label>|default ("default" removes
-// the override). Role "" / on_absent set the task-wide on_absent. Requires the
-// operator grant on the task.
+// SetRoute applies brain_route: it persists the overrides, updates memory and
+// re-routes the task's turns that still wait for an agent. routes maps a role
+// to upstream|agent|agent:<label>|default ("default" removes the override).
+// Role "" / on_absent set the task-wide on_absent. Requires the operator grant
+// on the task. A refused call changes nothing, now or after a restart.
 func (b *Broker) SetRoute(ctx context.Context, p core.Principal, taskID int64, routes map[core.Role]string, onAbsent string) (map[core.Role]string, error) {
-	b.mu.Lock()
 	if !b.access.Has(p.ID, taskID, core.GrantOperator) {
-		b.mu.Unlock()
 		return nil, fmt.Errorf("access denied: you do not hold operator access on task %d", taskID)
 	}
-	b.mu.Unlock()
-
-	now := b.now()
-	// Persist first (outside the lock), then update memory.
+	// Check every value before anything is stored.
 	for role, route := range routes {
-		if route == core.RouteDefault || route == "" {
-			if b.store != nil {
-				if err := b.store.DeleteRoute(ctx, taskID, role); err != nil {
-					return nil, err
-				}
-			}
-			continue
-		}
-		if !validRoute(route) {
+		if route != core.RouteDefault && route != "" && !validRoute(route) {
 			return nil, fmt.Errorf("brain_route: invalid route %q for role %q (use upstream|agent|agent:<label>|default)", route, role)
 		}
-		ov := core.RouteOverride{TaskID: taskID, Role: role, Route: route, SetBy: p.ID, SetAt: now}
-		if b.store != nil {
-			if err := b.store.SaveRoute(ctx, ov); err != nil {
-				return nil, err
-			}
+	}
+	switch onAbsent {
+	case "", core.AbsentUpstream, core.AbsentWait, core.AbsentFail:
+	default:
+		return nil, fmt.Errorf("brain_route: invalid on_absent %q (use upstream|wait|fail)", onAbsent)
+	}
+
+	now := b.now()
+	changes := make([]core.RouteOverride, 0, len(routes)+1)
+	for role, route := range routes {
+		if route == core.RouteDefault {
+			route = ""
 		}
+		changes = append(changes, core.RouteOverride{TaskID: taskID, Role: role, Route: route, SetBy: p.ID, SetAt: now})
 	}
 	if onAbsent != "" {
-		if onAbsent != core.AbsentUpstream && onAbsent != core.AbsentWait && onAbsent != core.AbsentFail {
-			return nil, fmt.Errorf("brain_route: invalid on_absent %q (use upstream|wait|fail)", onAbsent)
-		}
-		ov := core.RouteOverride{TaskID: taskID, Role: core.Role(""), OnAbsent: onAbsent, SetBy: p.ID, SetAt: now}
-		if b.store != nil {
-			if err := b.store.SaveRoute(ctx, ov); err != nil {
-				return nil, err
-			}
-		}
+		changes = append(changes, core.RouteOverride{TaskID: taskID, Role: core.Role(""), OnAbsent: onAbsent, SetBy: p.ID, SetAt: now})
 	}
+	if err := b.persistRoutes(ctx, taskID, changes); err != nil {
+		return nil, err
+	}
+	b.grantWaiting(ctx, taskID, routes)
 
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	for role, route := range routes {
-		if route == core.RouteDefault || route == "" {
-			b.deleteRouteMemLocked(taskID, role)
+	for _, ov := range changes {
+		if ov.Route == "" && ov.OnAbsent == "" {
+			b.deleteRouteMemLocked(taskID, ov.Role)
 			continue
 		}
-		b.setRouteMemLocked(core.RouteOverride{TaskID: taskID, Role: role, Route: route, SetBy: p.ID, SetAt: now})
+		b.setRouteMemLocked(ov)
 	}
-	if onAbsent != "" {
-		b.setRouteMemLocked(core.RouteOverride{TaskID: taskID, Role: core.Role(""), OnAbsent: onAbsent, SetBy: p.ID, SetAt: now})
+	for _, s := range b.sessions {
+		if s.taskID == taskID {
+			b.rerouteLocked(s)
+		}
 	}
 	b.bump() // a route change may let a waiting registration proceed
 	return b.effectiveRoutesLocked(taskID), nil
+}
+
+// persistRoutes stores the changes, or none of them: when one cannot be
+// stored, those already stored are put back as they were.
+func (b *Broker) persistRoutes(ctx context.Context, taskID int64, changes []core.RouteOverride) error {
+	if b.store == nil {
+		return nil
+	}
+	b.mu.Lock()
+	before := maps.Clone(b.routes[taskID])
+	b.mu.Unlock()
+	store := func(ctx context.Context, ov core.RouteOverride) error {
+		if ov.Route == "" && ov.OnAbsent == "" {
+			return b.store.DeleteRoute(ctx, taskID, ov.Role)
+		}
+		return b.store.SaveRoute(ctx, ov)
+	}
+	for i, ov := range changes {
+		err := store(ctx, ov)
+		if err == nil {
+			continue
+		}
+		undo := context.WithoutCancel(ctx) // the caller may be gone by now
+		for _, done := range changes[:i+1] {
+			prev := before[done.Role] // the zero value deletes the row
+			prev.TaskID, prev.Role = taskID, done.Role
+			if uerr := store(undo, prev); uerr != nil {
+				b.opts.Logger.Warn("broker: a refused route change could not be undone", "task", taskID, "role", done.Role, "err", uerr)
+			}
+		}
+		return err
+	}
+	return nil
+}
+
+// grantWaiting gives an agent named by a new route access to the task when one
+// of the task's turns waits for that role: what the model port does for a turn
+// that arrives on an agent:<label> route.
+func (b *Broker) grantWaiting(ctx context.Context, taskID int64, routes map[core.Role]string) {
+	b.mu.Lock()
+	var labels []string
+	for _, s := range b.sessions {
+		if s.taskID == taskID && s.turn != nil && s.turn.state == tsPending {
+			if l := labelOf(routes[s.role]); l != "" && !slices.Contains(labels, l) {
+				labels = append(labels, l)
+			}
+		}
+	}
+	b.mu.Unlock()
+	for _, l := range labels {
+		pr, ok := b.access.PrincipalByLabel(l)
+		if !ok {
+			continue
+		}
+		if err := b.access.GrantAuto(ctx, pr.ID, taskID, []core.Grant{core.GrantSession, core.GrantReview}, core.GrantSourceAddressed); err != nil {
+			b.opts.Logger.Warn("GrantAuto failed", "err", err)
+		}
+	}
+}
+
+// rerouteLocked applies the task's current overrides to a turn of the session
+// that no agent has claimed: a route to the upstream sends it there, another
+// agent route offers it to that agent, and on_absent applies as it is now. A
+// claimed turn stays with its holder; the next one follows the new route.
+func (b *Broker) rerouteLocked(s *sessionState) {
+	t := s.turn
+	if t == nil || !isLive(t.state) || s.pinned {
+		return
+	}
+	route, onAbsent := t.defaultRoute, t.defaultOnAbsent
+	m := b.routes[s.taskID]
+	if ov := m[s.role]; ov.Route != "" {
+		route = ov.Route
+	}
+	if oa := m[s.role].OnAbsent; oa != "" {
+		onAbsent = oa
+	} else if oa := m[core.Role("")].OnAbsent; oa != "" {
+		onAbsent = oa
+	}
+	if onAbsent != "" {
+		t.onAbsent = onAbsent
+	}
+	if t.state != tsPending || route == "" {
+		return
+	}
+	if route == core.RouteUpstream {
+		t.state = tsUpstreamed
+		if t.committed {
+			b.sendSignalLocked(t, Signal{Kind: SigUpstream})
+		}
+	} else {
+		s.route = route
+	}
+	b.bumpSession(s)
 }
 
 func validRoute(route string) bool {
@@ -251,15 +341,15 @@ func (b *Broker) Status(p core.Principal) Snapshot {
 		}
 	}
 	snap.Leases = leases
-	for _, a := range b.attach {
-		if now.Sub(a.at) > b.opts.AttachWindow {
+	for pid := range b.attach {
+		pr, ok := b.access.Principal(pid)
+		if !ok || pr.Label == "" {
 			continue
 		}
-		if a.taskID != 0 && !visible(a.taskID) {
-			continue
-		}
-		if pr, ok := b.access.Principal(a.principal); ok && pr.Label != "" {
-			labelSet[pr.Label] = true
+		for _, a := range b.presentLocked(pid, now) {
+			if a.taskID == 0 || visible(a.taskID) {
+				labelSet[pr.Label] = true
+			}
 		}
 	}
 	for l := range labelSet {

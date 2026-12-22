@@ -18,6 +18,7 @@ import (
 type fixtureActivity struct {
 	rows  []artexdb.Activity
 	calls int
+	err   error
 }
 
 func (f *fixtureActivity) ActivitySince(_ context.Context, _, after int64, limit int) ([]artexdb.Activity, error) {
@@ -28,6 +29,21 @@ func (f *fixtureActivity) ActivitySince(_ context.Context, _, after int64, limit
 	limit = min(limit, 1000)
 	i := sort.Search(len(f.rows), func(i int) bool { return f.rows[i].ID > after })
 	return slices.Clone(f.rows[i:min(len(f.rows), i+limit)]), nil
+}
+
+// ActivityBefore pages back like the database: id < before, newest first.
+func (f *fixtureActivity) ActivityBefore(_ context.Context, _, before int64, limit int) ([]artexdb.Activity, error) {
+	f.calls++
+	if f.err != nil {
+		return nil, f.err
+	}
+	var out []artexdb.Activity
+	for _, a := range slices.Backward(f.rows) {
+		if (before == 0 || a.ID < before) && len(out) < min(limit, 1000) {
+			out = append(out, a)
+		}
+	}
+	return out, nil
 }
 
 // activityRows makes n rows with ids 1..n; mk may adjust each.
@@ -88,11 +104,12 @@ func (fixtureReview) APIFindings(context.Context, int64) ([]artexapi.Finding, er
 // artex_review's activity checks see past the first 1,000 rows, read the
 // activity once, and say which window they cover.
 func TestReviewPagesActivity(t *testing.T) {
-	// Intent 9 errors only after row 1,000; everyone else succeeds. Tokens are
-	// spread over the whole run.
+	// Intent 9 errors only after row 1,000; everyone else succeeds. A run ends,
+	// with its tokens, at every 1,000th row.
 	f := activityRows(25000, func(a *artexdb.Activity) {
-		one := 1
-		a.InputTokens, a.OutputTokens = &one, &one
+		if one := 1; a.ID%1000 == 0 {
+			a.Kind, a.Tool, a.InputTokens, a.OutputTokens = "result", "", &one, &one
+		}
 		if a.ID > 1500 && a.ID <= 1520 {
 			a.NodeID, a.IsError = 9, true
 		}
@@ -105,11 +122,11 @@ func TestReviewPagesActivity(t *testing.T) {
 	if want := activityCap/activityPage + 1; f.calls != want {
 		t.Errorf("activity read with %d calls, want %d (one paged scan shared by the checks)", f.calls, want)
 	}
-	out := renderReview(rep, artexReviewIn{Task: 1}, rd.scan)
+	out := renderReview(rep, artexReviewIn{Task: 1}, rd)
 	for _, want := range []string{
 		"No error-heavy sessions — 1 session(s) have a high tool-error rate",
 		"ids: 9",
-		fmt.Sprintf("Token usage by role — worker in=%d out=%d (window: the first %d activity rows, #1..#%d; later rows not read)", activityCap, activityCap, activityCap, activityCap),
+		fmt.Sprintf("Token usage by role — worker in=%d out=%d (window: the first %d activity rows, #1..#%d; later rows not read)", activityCap/1000, activityCap/1000, activityCap, activityCap),
 		fmt.Sprintf("activity: scanned %d activity rows (partial: cap reached; rows after #%d not read)", activityCap, activityCap),
 	} {
 		if !strings.Contains(out, want) {
@@ -125,7 +142,7 @@ func TestReviewPagesActivity(t *testing.T) {
 	// A small run is read whole and says so.
 	small := &reviewData{acts: activityRows(3000, nil)}
 	rep, _ = review.New().Compute(context.Background(), fixtureReview{small}, 1)
-	out = renderReview(rep, artexReviewIn{Task: 1}, small.scan)
+	out = renderReview(rep, artexReviewIn{Task: 1}, small)
 	for _, want := range []string{"no token usage recorded (window: all 3000 activity rows, #1..#3000)", "activity: scanned 3000 activity rows (complete)"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("small review lacks %q:\n%s", want, out)
@@ -133,6 +150,95 @@ func TestReviewPagesActivity(t *testing.T) {
 	}
 	if strings.Contains(out, "recent window") {
 		t.Error("the review should state its window instead of 'the recent window'")
+	}
+}
+
+// fixtureGraph serves a task's graph nodes like the database: ids n..1, below
+// before when it is set, at most 1000 rows (200 when limit <= 0).
+type fixtureGraph struct{ facts, intents, findings int }
+
+func nodePage[T any](n int, before int64, limit int, mk func(id int64) T) []T {
+	if limit <= 0 {
+		limit = 200
+	}
+	if before == 0 {
+		before = int64(n) + 1
+	}
+	var out []T
+	for id := before - 1; id > 0 && len(out) < min(limit, 1000); id-- {
+		out = append(out, mk(id))
+	}
+	return out
+}
+
+func (f fixtureGraph) Goals(context.Context, int64) ([]artexdb.Goal, error) { return nil, nil }
+
+func (f fixtureGraph) Facts(_ context.Context, _, before int64, limit int) ([]artexdb.Fact, error) {
+	return nodePage(f.facts, before, limit, func(id int64) artexdb.Fact {
+		return artexdb.Fact{ID: id, Provenance: map[bool]string{true: "unverified", false: "recorded_activity"}[id == 5]}
+	}), nil
+}
+
+func (f fixtureGraph) Intents(_ context.Context, _ int64, _ []string, before int64, limit int) ([]artexdb.Intent, error) {
+	return nodePage(f.intents, before, limit, func(id int64) artexdb.Intent {
+		return artexdb.Intent{ID: id, State: map[bool]string{true: "blocked", false: "done"}[id == 7]}
+	}), nil
+}
+
+func (f fixtureGraph) FindingNodes(_ context.Context, _, before int64, limit int) ([]artexdb.FindingNode, error) {
+	return nodePage(f.findings, before, limit, func(id int64) artexdb.FindingNode { return artexdb.FindingNode{ID: id} }), nil
+}
+
+// artex_review reads a task's whole graph, and says which part it read when a
+// task is larger than the cap.
+func TestReviewReadsTheWholeGraph(t *testing.T) {
+	ctx := context.Background()
+	review1 := func(g fixtureGraph) string {
+		rd := &reviewData{graph: g, acts: activityRows(0, nil)}
+		rep, err := review.New().Compute(ctx, fixtureReview{rd}, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return renderReview(rep, artexReviewIn{Task: 1}, rd)
+	}
+	// Fact 5 and intent 7 are among the oldest of 2,500.
+	out := review1(fixtureGraph{facts: 2500, intents: 2500})
+	for _, want := range []string{"1 fact(s) are not backed", "ids: 5\n", "ids: 7\n"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("review lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "not read") {
+		t.Errorf("everything was read:\n%s", out)
+	}
+	if out := review1(fixtureGraph{facts: graphCap, intents: graphCap}); strings.Contains(out, "not read") {
+		t.Errorf("exactly the cap is everything:\n%s", out)
+	}
+	out = review1(fixtureGraph{facts: graphCap + 100, intents: graphCap + 1})
+	for _, want := range []string{
+		fmt.Sprintf("cite a recorded tool result (partial: the newest %d facts; those before #101 not read)", graphCap),
+		fmt.Sprintf("(partial: the newest %d intents; those before #2 not read)", graphCap),
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("capped review lacks %q:\n%s", want, out)
+		}
+	}
+	if fn, err := (&reviewData{graph: fixtureGraph{findings: 2500}}).FindingNodes(ctx, 1); err != nil || len(fn) != 2500 {
+		t.Errorf("finding nodes: %d, %v", len(fn), err)
+	}
+}
+
+// ARTEX lists a task's newest 200 findings.
+func TestReviewSaysWhenFindingsAreCut(t *testing.T) {
+	fs := make([]artexapi.Finding, 200, 210)
+	if note := findingsNote(fs); !strings.Contains(note, "newest 200 findings") {
+		t.Errorf("200 findings: %q", note)
+	}
+	for range 10 {
+		fs = append(fs[1:], artexapi.Finding{Inherited: true})
+	}
+	if note := findingsNote(fs); note != "" {
+		t.Errorf("190 findings of the task's own: %q", note)
 	}
 }
 

@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"context"
+	"fmt"
 
 	"artex-mcp/internal/artexapi"
 	"artex-mcp/internal/artexdb"
@@ -73,50 +74,73 @@ func (e eventsSource) Since(ctx context.Context, taskID, after int64, limit int)
 
 // reviewData adapts the read-only database and the API to review.Data
 // (plan §6.8, decision 8). The graph checks need the database; when it is nil
-// they return review.ErrNoDB and the engine marks them skipped. The activity
-// is paged once (up to activityCap rows) and shared by the checks that read
-// it; scan records how much was read.
+// they return review.ErrNoDB and the engine marks them skipped. The graph lists
+// are read whole, up to graphCap nodes; the activity is paged once (up to
+// activityCap rows) and shared by the checks that read it.
 type reviewData struct {
-	api  *artexapi.Client
-	db   *artexdb.DB    // optional
-	acts activityReader // the activity source: db when set
-	scan *activityScan  // filled by the first Activity call
+	api   *artexapi.Client
+	graph graphReader       // the graph source: the database when configured
+	acts  activityReader    // the activity source, likewise
+	scan  *activityScan     // filled by the first Activity call
+	notes map[string]string // by check id: what the check's list leaves out
 }
 
 func newReviewData(api *artexapi.Client, db *artexdb.DB) *reviewData {
-	r := &reviewData{api: api, db: db}
+	r := &reviewData{api: api}
 	if db != nil {
-		r.acts = db
+		r.graph, r.acts = db, db
 	}
 	return r
 }
 
+// note records what a check's list leaves out; an empty note records nothing.
+func (r *reviewData) note(check, note string) {
+	if note == "" {
+		return
+	}
+	if r.notes == nil {
+		r.notes = map[string]string{}
+	}
+	r.notes[check] = note
+}
+
 func (r *reviewData) Goals(ctx context.Context, task int64) ([]artexdb.Goal, error) {
-	if r.db == nil {
+	if r.graph == nil {
 		return nil, review.ErrNoDB
 	}
-	return r.db.Goals(ctx, task)
+	return r.graph.Goals(ctx, task)
 }
 
 func (r *reviewData) Facts(ctx context.Context, task int64) ([]artexdb.Fact, error) {
-	if r.db == nil {
+	if r.graph == nil {
 		return nil, review.ErrNoDB
 	}
-	return r.db.Facts(ctx, task, 0)
+	facts, note, err := scanNodes("facts", func(f artexdb.Fact) int64 { return f.ID }, func(before int64, limit int) ([]artexdb.Fact, error) {
+		return r.graph.Facts(ctx, task, before, limit)
+	})
+	r.note("facts_unbacked", note)
+	return facts, err
 }
 
 func (r *reviewData) FindingNodes(ctx context.Context, task int64) ([]artexdb.FindingNode, error) {
-	if r.db == nil {
+	if r.graph == nil {
 		return nil, review.ErrNoDB
 	}
-	return r.db.FindingNodes(ctx, task, 0)
+	nodes, _, err := scanNodes("finding nodes", func(n artexdb.FindingNode) int64 { return n.ID }, func(before int64, limit int) ([]artexdb.FindingNode, error) {
+		return r.graph.FindingNodes(ctx, task, before, limit)
+	})
+	return nodes, err
 }
 
 func (r *reviewData) Intents(ctx context.Context, task int64) ([]artexdb.Intent, error) {
-	if r.db == nil {
+	if r.graph == nil {
 		return nil, review.ErrNoDB
 	}
-	return r.db.Intents(ctx, task, nil, 0)
+	intents, note, err := scanNodes("intents", func(i artexdb.Intent) int64 { return i.ID }, func(before int64, limit int) ([]artexdb.Intent, error) {
+		return r.graph.Intents(ctx, task, nil, before, limit)
+	})
+	r.note("intents_unfinished", note)
+	return intents, err
 }
 
 func (r *reviewData) Activity(ctx context.Context, task int64) ([]artexdb.Activity, error) {
@@ -139,13 +163,63 @@ func (r *reviewData) Activity(ctx context.Context, task int64) ([]artexdb.Activi
 }
 
 func (r *reviewData) Approvals(ctx context.Context, task int64) ([]artexapi.InterceptItem, error) {
-	page, err := r.api.InterceptItems(ctx, task, artexapi.InterceptQuery{})
-	if err != nil {
-		return nil, err
+	items, total, err := pendingApprovals(ctx, r.api, task, approvalCap)
+	if total > len(items) {
+		r.note("approvals_pending", fmt.Sprintf("partial: the newest %d of %d pending approvals", len(items), total))
 	}
-	return page.Items, nil
+	return items, err
 }
 
 func (r *reviewData) APIFindings(ctx context.Context, task int64) ([]artexapi.Finding, error) {
-	return r.api.TaskFindings(ctx, task)
+	fs, err := r.api.TaskFindings(ctx, task)
+	r.note("findings_unverified", findingsNote(fs))
+	return fs, err
+}
+
+// findingsNote says when ARTEX's list of a task's findings may leave some out:
+// it holds the newest findingsListed of the task's own, and says no more.
+func findingsNote(fs []artexapi.Finding) string {
+	own := 0
+	for _, f := range fs {
+		if !f.Inherited {
+			own++
+		}
+	}
+	if own < findingsListed {
+		return ""
+	}
+	return fmt.Sprintf("ARTEX lists a task's newest %d findings; older ones, if any, were not checked", findingsListed)
+}
+
+// findingsListed is how many of a task's findings GET /api/exploration/findings
+// returns.
+const findingsListed = 200
+
+// Approval requests, which ARTEX pages: 100 rows at most.
+const (
+	approvalPage = 100
+	approvalCap  = 1000 // the most one tool call reads
+)
+
+// pendingApprovals lists a task's pending approval requests, newest first, up to
+// limit (rounded up to a page), and how many there are.
+func pendingApprovals(ctx context.Context, api *artexapi.Client, task int64, limit int) ([]artexapi.InterceptItem, int, error) {
+	var items []artexapi.InterceptItem
+	seen := map[artexapi.ID]bool{}
+	for page := 1; ; page++ {
+		p, err := api.InterceptItems(ctx, task, artexapi.InterceptQuery{Status: "pending", Page: page, Size: approvalPage})
+		if err != nil {
+			return nil, 0, err
+		}
+		for _, it := range p.Items {
+			// A request made between two reads moves the rows by one.
+			if !seen[it.ID] {
+				seen[it.ID] = true
+				items = append(items, it)
+			}
+		}
+		if total := max(p.Total, len(items)); len(p.Items) == 0 || len(items) >= min(total, limit) {
+			return items, total, nil
+		}
+	}
 }

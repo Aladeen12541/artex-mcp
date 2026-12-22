@@ -44,7 +44,7 @@ The messages below are the ones artex-mcp actually returns. `%d`-style placehold
 
 | Message | Cause and fix |
 |---|---|
-| `no claimable sessions for you right now; call brain_next again to keep polling` | Nothing is pending for you. Keep polling; each call keeps you present for 90 s. |
+| `no claimable sessions for you right now; call brain_next again to keep polling` | Nothing is pending for you. Keep polling; each call keeps you present for 90 s, and a live lease keeps you present too. |
 | `unknown session; call brain_next to find claimable sessions` | The session id is wrong, artex-mcp restarted, or the session was dropped after 50 minutes with no live turn and no lease (10 × the lease TTL). |
 | `no open turn for this session; call brain_next` | Nobody is waiting on this session. Another context claimed the turn, ARTEX is still running tools after your lease expired, or the session was released to the upstream. Poll `brain_next`. |
 | `session is leased by another agent; try brain_next for others` | Another token holds the lease. |
@@ -63,10 +63,15 @@ The messages below are the ones artex-mcp actually returns. `%d`-style placehold
 | `brain_release: unknown target "<x>" (use queue\|upstream)` | Use `queue` or `upstream`. |
 | `unknown role "<x>"` | Roles are `goals`, `planner`, `worker`, `mainagent`, `compactor`, `btw`. |
 | `brain_route: invalid route "<x>" for role "<r>" (use upstream\|agent\|agent:<label>\|default)` / `brain_route: invalid on_absent "<x>" (use upstream\|wait\|fail)` | Fix the value. |
-| `running: …` that never changes | The `waiting_on:` line says why. `approval #<id>` needs a human in ARTEX. A long tool keeps running; keep calling `brain_wait`, which renews your lease each time (see "Leases" in [serving.md](serving.md)). |
-| `cancelled: superseded by a newer request` | ARTEX replaced the turn. The new turn comes as a view if your lease is live; otherwise it is listed in `brain_next`. |
-| `cancelled: ARTEX disconnected and did not retry` | ARTEX dropped the request. Go back to `brain_next`. |
-| `cancelled: on_absent=fail: no agent for the task/role` | Nobody was present when the turn arrived. Poll `brain_next` at least every 90 s, or set `on_absent` with `brain_route`. |
+| `running: …` that never changes | The `waiting_on:` line says why. `approval #<id>` needs a human in ARTEX. A long tool keeps running; keep calling `brain_wait`, which renews your lease each time (see "Leases" in [serving.md](serving.md)). A `note:` line says when the next turn may not come to you. |
+| `YOUR TURN: ARTEX still waits for your brain_reply to this turn, which you have seen before.` | You called `brain_wait` before answering. Answer the turn shown with `brain_reply`. |
+| `ended: task <n> is paused in ARTEX, so no further turn will come…` (or `done`, `failed`, `timeout`; or `intent <n> is …`) | Release the session and go back to `brain_next`. If the work resumes, its next turn is listed there. |
+| `cancelled: <reason>. Your lease on this session is over; go back to brain_next.` | Nothing to release: go back to `brain_next`. The next rows give the reasons. |
+| … `ARTEX disconnected and did not retry` | ARTEX dropped the request, for example because the task was paused. |
+| … `ARTEX disconnected before it received your reply and did not retry` | Your reply had no effect. If ARTEX asks again, the turn is listed in `brain_next`. |
+| … `this session's turns now go to the upstream provider, not to an agent` | The role's route or the task's model changed. |
+| … `on_absent=fail: …` | No agent claimed the turn in time. Poll `brain_next` at least every 90 s while you hold no lease, or set `on_absent` with `brain_route`. |
+| A worker's session stops after about 20 minutes | ARTEX's own run limit (`run_seconds`, 1200 by default) counts your thinking time. A human can raise it in ARTEX's agent settings. |
 | ARTEX logs `artex-mcp: no agent for task <n> role <r>` (HTTP 503) | Same cause, seen from ARTEX's side. With `brain: "self_then_upstream"`, ARTEX then uses its upstream profile. |
 | ARTEX logs `artex-mcp: unknown agent label <x>` (HTTP 503) | A route or profile names a label that no token has. |
 
@@ -94,7 +99,7 @@ Only a profile that does not go through artex-mcp helps here, such as a direct p
 | `set_status needs status` | Pass `status`. |
 | `provide task (to list) or finding (to fetch one)` / `report=true needs a task` | Fix the `artex_findings` arguments. |
 | `finding #<f> is not part of task <n> (or you cannot see it)` / `finding #<f> is not part of any task you may see; pass task=<id> if you know it` / `specify task: you hold a wildcard grant, so the finding's task must be named` | Pass the right `task`. |
-| `traffic capture is not enabled for this task` | There is no traffic to search. |
+| `ARTEX's traffic capture is off now: new requests are not recorded` | The exchanges listed below it were recorded earlier. To record new ones, the human turns capture on in ARTEX. |
 | `that exchange was not captured for this task` | The exchange id belongs to another task, or does not exist. |
 | `artex_node needs the read-only database; it is not configured. Use artex_graph (API) for node summaries` | Use `artex_graph`. |
 | `<what> not found for this task` / `the read-only database read failed (<what>)` | Check the id. Otherwise the DB is unavailable; use the API-backed tools. |

@@ -122,7 +122,8 @@ Each step names the tool; ask Hermes in plain words ("call brain_status").
      operator access at once.
 
    A turn waits for you only if you called `brain_next` within the last 90
-   seconds (`routing.attach_window`); otherwise `on_absent` applies at once.
+   seconds (`routing.attach_window`) or hold a lease; otherwise `on_absent`
+   applies at once.
    So call `brain_next(wait_s=40)` before you create a task in the UI. A task
    you create with `artex_task_create` is covered while it is being created.
 5. **Choose the mode (optional).** With your profile, goals, planner, worker

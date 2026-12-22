@@ -13,6 +13,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -108,7 +109,17 @@ func skipOrFail(err error, id, title string) (Check, bool) {
 	return Check{ID: id, Title: title, Status: Skip, Summary: "source unavailable for this check"}, true
 }
 
-// checkFacts: facts not tied to a recorded tool result for their intent.
+// agentKinds are the activity rows that hold what an agent wrote, not what a
+// tool returned.
+var agentKinds = []string{"tool_use", "text", "thinking", "result"}
+
+// checkFacts: facts not tied to a recorded tool result for their intent. ARTEX
+// sets the provenance itself, after matching the evidence: recorded_activity for
+// a tool result (or a refusal) it recorded, operator_input for a message the
+// operator sent. The facts ARTEX writes itself (origin system: the task's root
+// and its fingerprint of the target) are no agent's claim. For a target_response
+// fact ARTEX also accepts the record_fact call that carries the evidence, so the
+// kind of the cited row decides: the agent's own words back nothing.
 func checkFacts(ctx context.Context, d Data, taskID int64) Check {
 	const id, title = "facts_unbacked", "Facts backed by recorded tool output"
 	facts, err := d.Facts(ctx, taskID)
@@ -116,19 +127,38 @@ func checkFacts(ctx context.Context, d Data, taskID int64) Check {
 		return c
 	}
 	var ids []int64
+	var recorded, operator, selfCited int
 	for _, f := range facts {
-		if f.State == "dismissed" {
+		if f.State == "dismissed" || f.State == "origin" || f.Origin == "system" {
 			continue
 		}
-		if f.Provenance != "recorded_activity" || f.ProvenanceActivityID == 0 {
+		switch {
+		case f.Provenance == "recorded_activity" && slices.Contains(agentKinds, f.ProvenanceKind):
+			selfCited++
+			ids = append(ids, f.ID)
+		case f.Provenance == "recorded_activity":
+			recorded++
+		case f.Provenance == "operator_input":
+			operator++
+		default:
 			ids = append(ids, f.ID)
 		}
 	}
 	if len(ids) == 0 {
-		return Check{ID: id, Title: title, Status: Pass, Summary: fmt.Sprintf("all %d fact(s) cite a recorded tool result", len(facts))}
+		summary := fmt.Sprintf("all %d fact(s) cite a recorded tool result", recorded)
+		switch {
+		case recorded+operator == 0:
+			summary = "no facts recorded"
+		case operator > 0:
+			summary = fmt.Sprintf("all %d fact(s) are backed: %d by recorded tool output, %d by an operator's message", recorded+operator, recorded, operator)
+		}
+		return Check{ID: id, Title: title, Status: Pass, Summary: summary}
 	}
-	return Check{ID: id, Title: title, Status: Warn, IDs: ids,
-		Summary: fmt.Sprintf("%d fact(s) are not backed by a recorded tool result", len(ids))}
+	summary := fmt.Sprintf("%d fact(s) are not backed by a recorded tool result", len(ids))
+	if selfCited > 0 {
+		summary += fmt.Sprintf("; %d of them cite(s) only the agent's own words (its record_fact call)", selfCited)
+	}
+	return Check{ID: id, Title: title, Status: Warn, IDs: ids, Summary: summary}
 }
 
 // checkGoals: goals met without a proving fact or finding, and operator waivers.
@@ -185,7 +215,9 @@ func checkIntents(ctx context.Context, d Data, taskID int64) Check {
 		Summary: fmt.Sprintf("%d intent(s) ended blocked/exhausted/stopped; see their reasons", len(ids))}
 }
 
-// checkFindings: findings without server-verified bound traffic.
+// checkFindings: findings without server-verified bound traffic. Inherited
+// findings belong to another task, and one settled as a false positive or a
+// duplicate claims nothing.
 func checkFindings(ctx context.Context, d Data, taskID int64) Check {
 	const id, title = "findings_unverified", "Findings have verified bound traffic"
 	fs, err := d.APIFindings(ctx, taskID)
@@ -193,20 +225,22 @@ func checkFindings(ctx context.Context, d Data, taskID int64) Check {
 		return c
 	}
 	var ids []int64
+	checked := 0
 	for _, f := range fs {
-		if f.Inherited {
+		if f.Inherited || f.Status == "false_positive" || f.Status == "duplicate" || f.VerificationStatus == "false_positive" {
 			continue
 		}
+		checked++
 		verified := f.VerificationStatus == "verified" || f.VerificationStatus == "confirmed"
 		if !verified || f.TrafficCount == 0 {
 			ids = append(ids, int64(f.ID))
 		}
 	}
-	if len(fs) == 0 {
-		return Check{ID: id, Title: title, Status: Pass, Summary: "no findings recorded"}
+	if checked == 0 {
+		return Check{ID: id, Title: title, Status: Pass, Summary: "no findings to verify"}
 	}
 	if len(ids) == 0 {
-		return Check{ID: id, Title: title, Status: Pass, Summary: fmt.Sprintf("all %d finding(s) are verified with bound traffic", len(fs))}
+		return Check{ID: id, Title: title, Status: Pass, Summary: fmt.Sprintf("all %d finding(s) are verified with bound traffic", checked)}
 	}
 	return Check{ID: id, Title: title, Status: Warn, IDs: ids,
 		Summary: fmt.Sprintf("%d finding(s) lack server-verified bound traffic", len(ids))}
@@ -215,7 +249,8 @@ func checkFindings(ctx context.Context, d Data, taskID int64) Check {
 // errorThreshold flags a worker/role whose error rate is at or above it.
 const errorThreshold = 0.34
 
-// checkErrors: error-heavy sessions (per worker/role).
+// checkErrors: error-heavy sessions (per worker/role). ARTEX records each call as
+// a tool_use row and a tool_result row; only the result can carry an error.
 func checkErrors(ctx context.Context, d Data, taskID int64) Check {
 	const id, title = "errors_heavy", "No error-heavy sessions"
 	acts, err := d.Activity(ctx, taskID)
@@ -225,7 +260,7 @@ func checkErrors(ctx context.Context, d Data, taskID int64) Check {
 	type agg struct{ errs, tool int }
 	by := map[int64]*agg{} // intent id (0 = planner/main) → counts
 	for _, a := range acts {
-		if a.Kind != "tool_result" && a.Tool == "" {
+		if a.Kind != "tool_result" {
 			continue
 		}
 		g := by[a.NodeID]
@@ -272,7 +307,9 @@ func checkApprovals(ctx context.Context, d Data, taskID int64) Check {
 		Summary: fmt.Sprintf("%d approval(s) await a human decision (ARTEX approvals stay human-only)", len(ids))}
 }
 
-// checkTokens: informational token usage per worker/role.
+// checkTokens: informational token usage per worker/role. ARTEX's usage rows
+// carry a run's count so far and its result row the run's total, so a run counts
+// once: by its result, or by its last usage row while it has none.
 func checkTokens(ctx context.Context, d Data, taskID int64) Check {
 	const id, title = "tokens_by_role", "Token usage by role"
 	acts, err := d.Activity(ctx, taskID)
@@ -280,34 +317,56 @@ func checkTokens(ctx context.Context, d Data, taskID int64) Check {
 		return c
 	}
 	type tok struct{ in, out int }
+	type run struct {
+		node   int64
+		worker string
+		seg    int
+	}
 	by := map[string]*tok{}
-	var order []string
-	add := func(role string, in, out *int) {
-		if in == nil && out == nil {
-			return
+	open := map[run]tok{} // runs with usage rows and no result yet
+	add := func(worker string, n tok) {
+		if worker == "" {
+			worker = "main/planner"
 		}
-		t := by[role]
-		if t == nil {
-			t = &tok{}
-			by[role] = t
-			order = append(order, role)
+		if by[worker] == nil {
+			by[worker] = &tok{}
 		}
-		if in != nil {
-			t.in += *in
-		}
-		if out != nil {
-			t.out += *out
-		}
+		by[worker].in += n.in
+		by[worker].out += n.out
 	}
 	for _, a := range acts {
-		role := a.Worker
-		if role == "" {
-			role = "main/planner"
+		if a.Kind != "usage" && a.Kind != "result" {
+			continue
 		}
-		add(role, a.InputTokens, a.OutputTokens)
+		key := run{node: a.NodeID, worker: a.Worker}
+		if a.MainSeg != nil {
+			key.seg = *a.MainSeg
+		}
+		n, counted := open[key]
+		if a.InputTokens != nil {
+			n.in, counted = *a.InputTokens, true
+		}
+		if a.OutputTokens != nil {
+			n.out, counted = *a.OutputTokens, true
+		}
+		switch {
+		case !counted:
+		case a.Kind == "usage":
+			open[key] = n
+		default:
+			add(a.Worker, n)
+			delete(open, key)
+		}
 	}
-	if len(order) == 0 {
+	for key, n := range open {
+		add(key.worker, n)
+	}
+	if len(by) == 0 {
 		return Check{ID: id, Title: title, Status: Pass, Summary: "no token usage recorded in the recent window"}
+	}
+	order := make([]string, 0, len(by))
+	for role := range by {
+		order = append(order, role)
 	}
 	sort.Strings(order)
 	var parts []string

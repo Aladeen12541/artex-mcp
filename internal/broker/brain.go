@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -33,11 +34,18 @@ type Reply struct {
 
 // WaitResult is what Reply/Wait return once a turn resolves.
 type WaitResult struct {
-	Kind     string     // "delta" | "running" | "ended" | "cancelled"
-	Text     string     // the next view (Kind == "delta")
-	Reason   string     // cancellation reason (Kind == "cancelled")
-	InFlight []ToolCall // tool calls ARTEX is executing (Kind == "running")
+	Kind     string        // "delta" | "running" | "ended" | "cancelled"; Answer: "delivered" | "cancelled"
+	Text     string        // the next view (Kind == "delta")
+	Repeat   bool          // Kind == "delta": the holder has seen this turn, and ARTEX still waits for its reply
+	Reason   string        // cancellation reason (Kind == "cancelled"); the lease is over
+	InFlight []ToolCall    // tool calls ARTEX is executing (Kind == "running")
+	Since    time.Duration // time since the last reply (Kind == "running")
+	Waiting  int           // other sessions the agent may serve that wait for one ("delta", "running")
 }
+
+// waitingAfter is how long a session waits before a holder busy elsewhere is
+// told of it: an agent polling brain_next takes it sooner than that.
+const waitingAfter = 10 * time.Second
 
 // Filter narrows brain_next.
 type Filter struct {
@@ -139,13 +147,12 @@ func (b *Broker) Next(ctx context.Context, p core.Principal, f Filter, wait time
 }
 
 func (b *Broker) recordAttachmentLocked(p core.Principal, f Filter) {
-	b.attach = append(b.attach, attachment{
-		principal: p.ID,
-		taskID:    f.TaskID,
-		roles:     append([]core.Role(nil), f.Roles...),
-		at:        b.now(),
+	now := b.now()
+	polls := slices.DeleteFunc(b.attach[p.ID], func(a attachment) bool {
+		return a.taskID == f.TaskID && slices.Equal(a.roles, f.Roles)
 	})
-	b.pruneAttachLocked(b.now())
+	b.attach[p.ID] = append(polls, attachment{taskID: f.TaskID, roles: slices.Clone(f.Roles), at: now})
+	b.pruneAttachLocked(now)
 }
 
 // claimableForLocked lists the claimable sessions p may serve: the 10 that
@@ -172,7 +179,7 @@ func (b *Broker) claimableForLocked(p core.Principal, f Filter) []SessionSummary
 		if f.TaskID != 0 && f.TaskID != s.taskID {
 			continue
 		}
-		if len(f.Roles) > 0 && !containsRole(f.Roles, s.role) {
+		if len(f.Roles) > 0 && !slices.Contains(f.Roles, s.role) {
 			continue
 		}
 		if b.authLocked(p, s) != nil {
@@ -199,6 +206,18 @@ func (b *Broker) claimableForLocked(p core.Principal, f Filter) []SessionSummary
 		out = append(out, c.sum)
 	}
 	return out
+}
+
+// waitingForLocked counts the sessions p could claim that have waited for an
+// agent longer than waitingAfter.
+func (b *Broker) waitingForLocked(p core.Principal) int {
+	n := 0
+	for _, su := range b.claimableForLocked(p, Filter{}) {
+		if time.Duration(su.WaitingSecs)*time.Second >= waitingAfter {
+			n++
+		}
+	}
+	return n
 }
 
 func summaryOf(s *sessionState) string {
@@ -229,10 +248,12 @@ func (b *Broker) Claim(ctx context.Context, p core.Principal, sessionID string) 
 	}
 	s.lease = &leaseState{id: "L" + randHex(8), principal: p.ID, expires: now.Add(b.opts.LeaseTTL), seen: t.seq}
 	t.state = tsClaimed
-	t.claimedBy = p.ID
+	t.claimedBy, t.lastHolder = p.ID, p.ID
 	t.committed = true
 	t.requeuedAt = time.Time{}
-	b.closeClaimedLocked(t)
+	if len(b.attach[p.ID]) == 0 { // claimed without brain_next: around for this task
+		b.recordAttachmentLocked(p, Filter{TaskID: s.taskID})
+	}
 	// A new holder gets the whole picture (rules, system prompt, tools,
 	// history, pending), whoever saw earlier turns of the session.
 	b.deltaLocked(s, t)
@@ -353,42 +374,51 @@ func (b *Broker) ToolSchema(p core.Principal, sessionID string, names []string) 
 	return out.String(), nil
 }
 
-// Reply validates and delivers an agent's answer, then waits for the next turn.
+// Reply delivers an agent's answer, then waits for the next turn: Answer, then
+// Wait.
 func (b *Broker) Reply(ctx context.Context, p core.Principal, sessionID, leaseID string, r Reply, wait time.Duration) (WaitResult, error) {
+	res, err := b.Answer(p, sessionID, leaseID, r)
+	if err != nil || res.Kind != "delivered" {
+		return res, err
+	}
+	return b.Wait(ctx, p, sessionID, leaseID, wait)
+}
+
+// Answer validates an agent's answer to the turn it holds and hands it to the
+// model port. Kind is "delivered", or "cancelled" when the turn is gone and
+// nothing was sent. A reply given while ARTEX is disconnected is kept for its
+// retry within the orphan grace.
+func (b *Broker) Answer(p core.Principal, sessionID, leaseID string, r Reply) (WaitResult, error) {
 	b.mu.Lock()
+	defer b.mu.Unlock()
 	s := b.sessions[sessionID]
 	if s == nil {
-		b.mu.Unlock()
 		return WaitResult{}, errUnknownSession
 	}
 	if err := b.authLocked(p, s); err != nil {
-		b.mu.Unlock()
 		return WaitResult{}, err
 	}
 	if err := b.holdsLeaseLocked(p, s, leaseID); err != nil {
-		b.mu.Unlock()
+		if res, ok := b.endedLocked(p, s, leaseID); ok {
+			return res, nil
+		}
 		return WaitResult{}, err
 	}
 	b.refreshLeaseLocked(s)
 	t := s.turn
 	if t == nil || (t.state != tsClaimed && t.state != tsOrphaned) {
 		if t != nil && t.state == tsCancelled {
-			reason := t.reason
-			b.mu.Unlock()
-			return WaitResult{Kind: "cancelled", Reason: reason}, nil
+			b.endLeaseLocked(s, t.reason)
+			return WaitResult{Kind: "cancelled", Reason: t.reason}, nil
 		}
-		b.mu.Unlock()
 		return WaitResult{}, errNoTurn
 	}
 	// The reply answers the turn the agent last saw, or nothing.
 	if t.seq != s.lease.seen {
-		seen := s.lease.seen
-		b.mu.Unlock()
-		return WaitResult{}, turnChangedError(t.seq, seen)
+		return WaitResult{}, turnChangedError(t.seq, s.lease.seen)
 	}
 	// Empty replies are refused (Norma would otherwise re-request the turn).
 	if strings.TrimSpace(r.Text) == "" && len(r.ToolCalls) == 0 {
-		b.mu.Unlock()
 		return WaitResult{}, errors.New("empty reply refused: provide text and/or tool_calls")
 	}
 	// Validate tool calls against this turn's tools.
@@ -398,7 +428,6 @@ func (b *Broker) Reply(ctx context.Context, p core.Principal, sessionID, leaseID
 			calls[i] = validate.Call{Name: c.Name, Arguments: c.Arguments}
 		}
 		if err := b.val.Check(t.tools, calls, r.Force); err != nil {
-			b.mu.Unlock()
 			return WaitResult{}, err // turn stays open
 		}
 	}
@@ -412,6 +441,7 @@ func (b *Broker) Reply(ctx context.Context, p core.Principal, sessionID, leaseID
 	}
 	delivered := &Reply{Text: r.Text, Rationale: r.Rationale, ToolCalls: assigned}
 	t.reply = delivered
+	t.lost = t.state == tsOrphaned // kept for the retry; orphanedAt already runs
 	t.state = tsAnswered
 	t.answeredAt = b.now()
 	s.lastAnswer = &delta.Answer{ToolCallIDs: ids, TextOnly: len(ids) == 0}
@@ -419,13 +449,12 @@ func (b *Broker) Reply(ctx context.Context, p core.Principal, sessionID, leaseID
 	s.answeredAt = t.answeredAt
 	b.sendSignalLocked(t, Signal{Kind: SigReply, Reply: delivered})
 	b.bumpSession(s)
-	b.mu.Unlock()
-
-	return b.awaitNext(ctx, p, s, leaseID, b.capWait(wait))
+	return WaitResult{Kind: "delivered"}, nil
 }
 
 // Wait blocks (like Reply's tail) for the next turn / running / ended /
-// cancelled, without delivering a reply.
+// cancelled, without delivering a reply. While ARTEX waits for the holder's own
+// reply it returns that turn's view again (Repeat) instead of waiting.
 func (b *Broker) Wait(ctx context.Context, p core.Principal, sessionID, leaseID string, wait time.Duration) (WaitResult, error) {
 	b.mu.Lock()
 	s := b.sessions[sessionID]
@@ -438,7 +467,11 @@ func (b *Broker) Wait(ctx context.Context, p core.Principal, sessionID, leaseID 
 		return WaitResult{}, err
 	}
 	if err := b.holdsLeaseLocked(p, s, leaseID); err != nil {
+		res, ok := b.endedLocked(p, s, leaseID)
 		b.mu.Unlock()
+		if ok {
+			return res, nil
+		}
 		return WaitResult{}, err
 	}
 	b.refreshLeaseLocked(s)
@@ -475,28 +508,44 @@ func (b *Broker) awaitNext(ctx context.Context, p core.Principal, s *sessionStat
 			return WaitResult{}, err
 		}
 		if s.lease != l {
+			res, ok := b.endedLocked(p, s, leaseID)
 			b.mu.Unlock()
+			if ok {
+				return res, nil
+			}
 			return WaitResult{}, errLease
 		}
 		t := s.turn
-		if t != nil && t.seq > s.shownSeq && isLive(t.state) {
+		// A live turn is the holder's to answer. If it has seen it already
+		// (the result that carried it may have been lost), it gets it again;
+		// while ARTEX is disconnected, only once the wait is over, because
+		// the turn may be about to be cancelled.
+		if t != nil && isLive(t.state) &&
+			(t.seq > l.seen || t.state != tsOrphaned || !b.now().Before(deadline)) {
+			repeat := t.seq <= l.seen
 			d := b.deltaLocked(s, t)
 			b.refreshLeaseLocked(s) // so the header shows the renewed expiry
 			view := delta.DeltaView(b.sessionInfoLocked(s, t), t.req, d, b.budget())
 			l.seen = t.seq
+			waiting := b.waitingForLocked(p)
 			b.mu.Unlock()
-			return WaitResult{Kind: "delta", Text: view}, nil
+			return WaitResult{Kind: "delta", Text: view, Repeat: repeat, Waiting: waiting}, nil
 		}
 		if t != nil && t.state == tsCancelled {
 			reason := t.reason
+			b.endLeaseLocked(s, reason)
 			b.mu.Unlock()
 			return WaitResult{Kind: "cancelled", Reason: reason}, nil
 		}
-		textOnly := s.lastAnswer != nil && s.lastAnswer.TextOnly
+		// A text-only answer ends the conversation, unless ARTEX has not
+		// received it yet or a later turn is open.
+		textOnly := s.lastAnswer != nil && s.lastAnswer.TextOnly &&
+			(t == nil || !isLive(t.state) && !t.lost)
 		inflight := append([]ToolCall(nil), s.lastCalls...)
 		sinceAns := b.now().Sub(s.answeredAt)
 		gen := s.ch
 		changed := b.access.Changed()
+		waiting := b.waitingForLocked(p)
 		b.mu.Unlock()
 
 		now := b.now()
@@ -509,7 +558,7 @@ func (b *Broker) awaitNext(ctx context.Context, p core.Principal, s *sessionStat
 			if textOnly {
 				return WaitResult{Kind: "ended"}, nil
 			}
-			return WaitResult{Kind: "running", InFlight: inflight}, nil
+			return WaitResult{Kind: "running", InFlight: inflight, Since: sinceAns, Waiting: waiting}, nil
 		}
 		d := deadline.Sub(now)
 		if textOnly {
@@ -552,6 +601,9 @@ func (b *Broker) Release(ctx context.Context, p core.Principal, sessionID, lease
 		return err
 	}
 	if err := b.holdsLeaseLocked(p, s, leaseID); err != nil {
+		if _, ok := b.endedLocked(p, s, leaseID); ok && (to == "queue" || to == "") {
+			return nil // the broker ended this lease already: nothing to drop
+		}
 		return err
 	}
 	t := s.turn

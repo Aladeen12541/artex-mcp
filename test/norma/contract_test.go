@@ -160,6 +160,10 @@ func TestN6_CancelMidWait(t *testing.T) {
 		}
 		close(claimed)
 		wr, err := h.b.Wait(agentCtx, h.p, sess, lease, 3*time.Second)
+		for err == nil && wr.Repeat { // ARTEX still waits for this agent's reply
+			time.Sleep(5 * time.Millisecond)
+			wr, err = h.b.Wait(agentCtx, h.p, sess, lease, 3*time.Second)
+		}
 		if err != nil {
 			result <- "wait-err:" + err.Error()
 			return

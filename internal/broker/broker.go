@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -92,7 +93,7 @@ type Broker struct {
 
 	sessions map[string]*sessionState
 	routes   map[int64]map[core.Role]core.RouteOverride
-	attach   []attachment
+	attach   map[string][]attachment // principal → its brain_next polls, one per filter
 	creating map[string]int
 
 	gen         chan struct{}
@@ -100,11 +101,16 @@ type Broker struct {
 	janitorDone chan struct{}
 }
 
+// attachment is one brain_next poll: what the agent asked for, and when.
 type attachment struct {
-	principal string
-	taskID    int64 // 0 = unfiltered
-	roles     []core.Role
-	at        time.Time
+	taskID int64 // 0 = unfiltered
+	roles  []core.Role
+	at     time.Time
+}
+
+// wants reports whether the poll's filter covers a role of a task.
+func (a attachment) wants(taskID int64, role core.Role) bool {
+	return (a.taskID == 0 || a.taskID == taskID) && (len(a.roles) == 0 || slices.Contains(a.roles, role))
 }
 
 type leaseState struct {
@@ -113,6 +119,12 @@ type leaseState struct {
 	expires   time.Time
 	seen      int // seq of the turn last shown to the holder (claim, delta view or brain_read)
 	waiters   int // brain_wait/brain_reply calls of the holder now waiting; the lease does not expire meanwhile
+}
+
+// endedLease remembers a lease the broker ended for a reason its holder should
+// hear, so the holder's next call says why instead of "lease expired".
+type endedLease struct {
+	id, principal, reason string
 }
 
 type turnState int
@@ -138,20 +150,42 @@ type turn struct {
 	tools      []oai.Tool
 	onAbsent   string
 	state      turnState
-	claimedBy  string
+	claimedBy  string // the principal that holds the turn or answered it; "" in the queue
+	lastHolder string // like claimedBy, but kept when the turn goes back to the queue
 	committed  bool
 	createdAt  time.Time
 	requeuedAt time.Time // when a committed turn went back to the queue (lease expired or released); zero while held
 	answeredAt time.Time
 	orphanedAt time.Time
 	reply      *Reply
+	delivered  bool         // the model port wrote reply to ARTEX
+	lost       bool         // answered, but the connection dropped before delivery (at orphanedAt)
 	delta      *delta.Delta // the change since the previous turn, computed once
 	reason     string
 
-	claimedCh     chan struct{}
-	claimedClosed bool
-	sigCh         chan Signal
-	sigSent       bool
+	// What applies without a brain_route override, so that removing one can
+	// re-route a turn that is already waiting.
+	defaultRoute    string
+	defaultOnAbsent string
+
+	conn    *conn // ARTEX's current connection for the turn
+	sigSent bool
+}
+
+// conn is one ARTEX connection waiting on a turn. An identical retry opens a
+// new one for the same turn; from then on the old one neither receives the
+// turn's signal nor can orphan it.
+type conn struct {
+	sig chan Signal // buffered: the one terminal action
+}
+
+func newConn() *conn { return &conn{sig: make(chan Signal, 1)} }
+
+func (c *conn) send(sig Signal) {
+	select {
+	case c.sig <- sig:
+	default:
+	}
 }
 
 type sessionState struct {
@@ -164,6 +198,7 @@ type sessionState struct {
 	route       string
 	chain       *delta.Chain
 	lease       *leaseState
+	ended       *endedLease // the last lease the broker ended itself
 	turn        *turn
 	seqCounter  int
 	lastAnswer  *delta.Answer
@@ -195,6 +230,7 @@ func New(access core.Access, resolver core.TaskResolver, store core.RouteStore, 
 		val:         validate.New(),
 		sessions:    make(map[string]*sessionState),
 		routes:      make(map[int64]map[core.Role]core.RouteOverride),
+		attach:      make(map[string][]attachment),
 		creating:    make(map[string]int),
 		gen:         make(chan struct{}),
 		quit:        make(chan struct{}),
@@ -261,17 +297,24 @@ func (b *Broker) sweep() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	now := b.now()
-	changed := false
 	for _, s := range b.sessions {
-		if b.expireLeaseLocked(s, now) {
-			changed = true
-		}
+		changed := b.expireLeaseLocked(s, now)
 		if b.fallBackLocked(s, now) {
 			changed = true
 		}
 		if s.turn != nil && s.turn.state == tsOrphaned && now.Sub(s.turn.orphanedAt) >= b.opts.OrphanGrace {
 			b.cancelTurnLocked(s, s.turn, "ARTEX disconnected and did not retry")
 			changed = true
+		}
+		if t := s.turn; t != nil && t.state == tsAnswered && t.lost && now.Sub(t.orphanedAt) >= b.opts.OrphanGrace {
+			// The reply never reached ARTEX: nothing runs and nothing follows.
+			t.state = tsCancelled
+			t.reason = "ARTEX disconnected before it received your reply and did not retry"
+			s.lastAnswer, s.lastCalls = nil, nil
+			changed = true
+		}
+		if changed {
+			b.bumpSession(s) // its holder may be waiting in brain_wait
 		}
 		// Prune dead sessions with no live turn and no lease, untouched for a
 		// while. This is also how a pinned session is forgotten: the model
@@ -283,9 +326,6 @@ func (b *Broker) sweep() {
 	}
 	// prune old attachments
 	b.pruneAttachLocked(now)
-	if changed {
-		b.bump()
-	}
 }
 
 // live reports whether the lease still holds: not expired, or its holder is
@@ -294,12 +334,35 @@ func (l *leaseState) live(now time.Time) bool {
 	return l != nil && (l.waiters > 0 || now.Before(l.expires))
 }
 
-// expireLeaseLocked clears an expired lease and returns its claimed turn to the
-// queue. Returns true if anything changed. A lease whose holder is inside
-// brain_wait or brain_reply's wait does not expire: that call renews it when it
-// returns.
+// endLeaseLocked drops the lease for a reason its holder hears on its next
+// brain_reply or brain_wait.
+func (b *Broker) endLeaseLocked(s *sessionState, reason string) {
+	if s.lease == nil {
+		return
+	}
+	s.ended = &endedLease{id: s.lease.id, principal: s.lease.principal, reason: reason}
+	s.lease = nil
+}
+
+// endedLocked is the answer to a call with a lease the broker ended itself.
+func (b *Broker) endedLocked(p core.Principal, s *sessionState, leaseID string) (WaitResult, bool) {
+	if e := s.ended; e != nil && e.id == leaseID && e.principal == p.ID {
+		return WaitResult{Kind: "cancelled", Reason: e.reason}, true
+	}
+	return WaitResult{}, false
+}
+
+// expireLeaseLocked clears a lease that ran out, or whose holder may no longer
+// serve the session (its grant was revoked, or the session's route now names
+// another agent), and returns its claimed turn to the queue. Returns true if
+// anything changed. A lease whose holder is inside brain_wait or brain_reply's
+// wait does not run out: that call renews it when it returns.
 func (b *Broker) expireLeaseLocked(s *sessionState, now time.Time) bool {
-	if s.lease == nil || s.lease.waiters > 0 || !now.After(s.lease.expires) {
+	if s.lease == nil {
+		return false
+	}
+	if b.principalEligibleLocked(s.lease.principal, s.taskID, labelOf(s.route)) &&
+		(s.lease.waiters > 0 || !now.After(s.lease.expires)) {
 		return false
 	}
 	s.lease = nil
@@ -322,10 +385,11 @@ func (b *Broker) fallBackLocked(s *sessionState, now time.Time) bool {
 		now.Sub(t.requeuedAt) < b.opts.AttachTimeout {
 		return false
 	}
+	if t.onAbsent == core.AbsentWait {
+		return false // requeuedAt stays: brain_route may change on_absent later
+	}
 	t.requeuedAt = time.Time{}
 	switch t.onAbsent {
-	case core.AbsentWait:
-		return false
 	case core.AbsentUpstream:
 		t.state = tsUpstreamed
 		b.sendSignalLocked(t, Signal{Kind: SigUpstream})
@@ -335,14 +399,46 @@ func (b *Broker) fallBackLocked(s *sessionState, now time.Time) bool {
 	return true
 }
 
-func (b *Broker) pruneAttachLocked(now time.Time) {
-	keep := b.attach[:0]
-	for _, a := range b.attach {
-		if now.Sub(a.at) <= 2*b.opts.AttachWindow {
-			keep = append(keep, a)
+// presentLocked returns the polls that say p is around: those of the last
+// attach_window. An agent that holds a live lease is around too, busy between
+// calls rather than gone, and its latest polls say what it serves.
+func (b *Broker) presentLocked(pid string, now time.Time) []attachment {
+	polls := b.attach[pid]
+	since := now
+	if len(polls) > 0 && b.holdsAnyLeaseLocked(pid, now) {
+		since = polls[0].at
+		for _, a := range polls {
+			if a.at.After(since) {
+				since = a.at
+			}
 		}
 	}
-	b.attach = keep
+	var out []attachment
+	for _, a := range polls {
+		if since.Sub(a.at) <= b.opts.AttachWindow {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+func (b *Broker) holdsAnyLeaseLocked(pid string, now time.Time) bool {
+	for _, s := range b.sessions {
+		if s.lease.live(now) && s.lease.principal == pid {
+			return true
+		}
+	}
+	return false
+}
+
+func (b *Broker) pruneAttachLocked(now time.Time) {
+	for pid := range b.attach {
+		if keep := b.presentLocked(pid, now); len(keep) > 0 {
+			b.attach[pid] = keep
+		} else {
+			delete(b.attach, pid)
+		}
+	}
 }
 
 func (b *Broker) cancelTurnLocked(s *sessionState, t *turn, reason string) {
@@ -359,10 +455,7 @@ func (b *Broker) sendSignalLocked(t *turn, sig Signal) {
 		return
 	}
 	t.sigSent = true
-	select {
-	case t.sigCh <- sig:
-	default:
-	}
+	t.conn.send(sig)
 }
 
 func (b *Broker) refreshLeaseLocked(s *sessionState) {
@@ -407,6 +500,12 @@ type RegisterReq struct {
 	Request     *oai.Request
 	ReqHash     string
 	IntentTitle string
+
+	// DefaultRoute and DefaultOnAbsent are what applies to this request
+	// without a brain_route override ("" = keep Route and OnAbsent when an
+	// override is removed). DefaultRoute may be "upstream".
+	DefaultRoute    string
+	DefaultOnAbsent string
 }
 
 // Signal is the terminal stream action the model port receives after commit.
@@ -442,27 +541,30 @@ const (
 	DispCancelled
 )
 
-// Pending is the model port's handle on a registered turn.
+// Pending is the model port's handle on a registered turn: one connection's.
 type Pending struct {
 	b    *Broker
 	sess *sessionState
 	turn *turn
+	conn *conn
 }
 
 // Seq is the turn's sequence number within its session.
 func (p *Pending) Seq() int { return p.turn.seq }
 
 // Signals is the channel delivering the one terminal action after commit.
-func (p *Pending) Signals() <-chan Signal { return p.turn.sigCh }
+func (p *Pending) Signals() <-chan Signal { return p.conn.sig }
 
 // Request returns the decoded request backing this turn (for upstream handoff).
 func (p *Pending) Request() *oai.Request { return p.turn.req }
 
-// ClaimedBy returns the principal id that claimed the turn, or "" if unclaimed.
+// ClaimedBy returns the principal id that holds the turn, answered it, or held
+// it last before it went back to the queue; "" if no agent ever claimed it. A
+// turn can change hands while its stream is open.
 func (p *Pending) ClaimedBy() string {
 	p.b.mu.Lock()
 	defer p.b.mu.Unlock()
-	return p.turn.claimedBy
+	return p.turn.lastHolder
 }
 
 // Register registers (or dedups to) a pending turn for a session.
@@ -494,19 +596,18 @@ func (b *Broker) Register(rr RegisterReq) *Pending {
 	s.lastSeen = now
 	b.expireLeaseLocked(s, now)
 
-	// Dedup: an identical request for the live turn re-binds to it.
-	if s.turn != nil && s.turn.reqHash == rr.ReqHash && isLive(s.turn.state) {
-		t := s.turn
-		if t.state == tsOrphaned {
-			// A retry during the orphan grace revives the turn.
-			if t.committed {
-				t.state = tsClaimed
-			} else {
-				t.state = tsPending
-			}
-			b.bumpSession(s)
-		}
-		return &Pending{b: b, sess: s, turn: t}
+	// Dedup: an identical request for the live turn, or for one whose reply
+	// has not reached ARTEX yet, re-binds to it.
+	if t := s.turn; t != nil && t.reqHash == rr.ReqHash &&
+		(isLive(t.state) || t.state == tsAnswered && !t.delivered) {
+		return b.rebindLocked(s, t, now)
+	}
+
+	// A turn that ended without a reply ended its holder's serving too: the
+	// session's next turn is offered to every eligible agent, not kept for a
+	// holder that has gone back to brain_next.
+	if s.turn != nil && s.turn.state == tsCancelled {
+		b.endLeaseLocked(s, s.turn.reason)
 	}
 
 	// One live turn per session: a different request cancels the old one.
@@ -525,8 +626,10 @@ func (b *Broker) Register(rr RegisterReq) *Pending {
 		onAbsent:  rr.OnAbsent,
 		state:     tsPending,
 		createdAt: now,
-		claimedCh: make(chan struct{}),
-		sigCh:     make(chan Signal, 1),
+		conn:      newConn(),
+
+		defaultRoute:    rr.DefaultRoute,
+		defaultOnAbsent: rr.DefaultOnAbsent,
 	}
 	s.turn = t
 	if s.pinned {
@@ -536,19 +639,61 @@ func (b *Broker) Register(rr RegisterReq) *Pending {
 	} else if s.lease.live(now) {
 		// Leased session: claim immediately so headers commit at once.
 		t.state = tsClaimed
-		t.claimedBy = s.lease.principal
+		t.claimedBy, t.lastHolder = s.lease.principal, s.lease.principal
 		t.committed = true
-		b.closeClaimedLocked(t)
 	}
 	b.bumpSession(s)
-	return &Pending{b: b, sess: s, turn: t}
+	return &Pending{b: b, sess: s, turn: t, conn: t.conn}
 }
 
-func (b *Broker) closeClaimedLocked(t *turn) {
-	if !t.claimedClosed {
-		t.claimedClosed = true
-		close(t.claimedCh)
+// rebindLocked moves turn t to the new connection of an identical retry. The
+// old connection, if it is still open, is aborted. A reply that did not reach
+// ARTEX goes out on the new one.
+func (b *Broker) rebindLocked(s *sessionState, t *turn, now time.Time) *Pending {
+	t.conn.send(Signal{Kind: SigAbort})
+	t.conn = newConn()
+	switch t.state {
+	case tsAnswered:
+		t.lost = false
+		t.conn.send(Signal{Kind: SigReply, Reply: t.reply})
+	case tsOrphaned:
+		switch {
+		case !t.committed:
+			t.state = tsPending
+		case s.lease.live(now) && s.lease.principal == t.claimedBy:
+			t.state = tsClaimed
+		default:
+			// Its holder is gone, or it never had one: back to the queue,
+			// where on_absent bounds the wait again.
+			t.state = tsPending
+			t.claimedBy = ""
+			t.requeuedAt = now
+		}
 	}
+	b.bumpSession(s)
+	return &Pending{b: b, sess: s, turn: t, conn: t.conn}
+}
+
+// NoteUpstream records that the model port sent a request of the session to
+// the upstream (the role was re-routed): whatever the broker still holds for
+// the session is over, and its holder is told so instead of waiting for a turn
+// that will not come.
+func (b *Broker) NoteUpstream(sessionID string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	s := b.sessions[sessionID]
+	if s == nil || s.pinned {
+		return
+	}
+	live := s.turn != nil && isLive(s.turn.state)
+	if s.lease == nil && !live {
+		return
+	}
+	if live {
+		b.cancelTurnLocked(s, s.turn, "superseded: ARTEX sent the session's next request to the upstream")
+	}
+	b.endLeaseLocked(s, "this session's turns now go to the upstream provider, not to an agent")
+	b.bumpSession(s)
 }
 
 // AwaitClaim blocks until the turn is ready to stream, should passthrough
@@ -557,9 +702,9 @@ func (b *Broker) closeClaimedLocked(t *turn) {
 func (p *Pending) AwaitClaim(ctx context.Context) Disposition {
 	b := p.b
 	b.mu.Lock()
-	if p.turn.committed {
+	if d, done := p.settledLocked(); done {
 		b.mu.Unlock()
-		return DispStream
+		return d
 	}
 	onAbsent := p.turn.onAbsent
 	attached := b.attachedLocked(p.sess, p.turn)
@@ -575,18 +720,11 @@ func (p *Pending) AwaitClaim(ctx context.Context) Disposition {
 
 	for {
 		b.mu.Lock()
-		if p.turn.committed {
+		if d, done := p.settledLocked(); done {
 			b.mu.Unlock()
-			return DispStream
+			return d
 		}
-		switch p.turn.state {
-		case tsCancelled:
-			b.mu.Unlock()
-			return DispCancelled
-		case tsUpstreamed:
-			b.mu.Unlock()
-			return DispUpstream
-		}
+		onAbsent = p.turn.onAbsent // brain_route may have changed it
 		stillOK := onAbsent == core.AbsentWait || b.stillEligibleLocked(p.sess)
 		gen := b.gen
 		sch := p.sess.ch
@@ -630,20 +768,29 @@ func (p *Pending) AwaitClaim(ctx context.Context) Disposition {
 	}
 }
 
+// settledLocked reports what this connection does when the wait is over.
+func (p *Pending) settledLocked() (d Disposition, done bool) {
+	switch t := p.turn; {
+	case t.conn != p.conn: // an identical retry took the turn over
+		return DispCancelled, true
+	case t.committed:
+		return DispStream, true
+	case t.state == tsCancelled:
+		return DispCancelled, true
+	case t.state == tsUpstreamed:
+		return DispUpstream, true
+	}
+	return 0, false
+}
+
 func (p *Pending) applyOnAbsent(onAbsent string) Disposition {
 	b := p.b
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if d, done := p.settledLocked(); done {
+		return d
+	}
 	t := p.turn
-	if t.committed {
-		return DispStream
-	}
-	switch t.state {
-	case tsCancelled:
-		return DispCancelled
-	case tsUpstreamed:
-		return DispUpstream
-	}
 	switch onAbsent {
 	case core.AbsentUpstream:
 		t.state = tsUpstreamed
@@ -663,30 +810,52 @@ func (p *Pending) commitUnclaimed() Disposition {
 	b := p.b
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if d, done := p.settledLocked(); done {
+		return d
+	}
 	if p.turn.state == tsPending {
 		p.turn.committed = true
-		b.closeClaimedLocked(p.turn)
+		p.turn.requeuedAt = b.now() // on_absent applies from here if brain_route changes it
 	}
 	return DispStream
 }
 
 // Orphan marks the turn orphaned (ARTEX's context was cancelled). The janitor
-// cancels it after the orphan grace unless an identical retry revives it.
+// cancels it after the orphan grace unless an identical retry revives it. An
+// answered turn whose reply had not reached ARTEX is kept for a retry the same
+// way. It does nothing once a retry took the turn over.
 func (p *Pending) Orphan() {
 	b := p.b
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	t := p.turn
-	if t.state == tsClaimed || t.state == tsPending {
+	switch {
+	case t.conn != p.conn:
+		return
+	case t.state == tsClaimed || t.state == tsPending:
 		t.state = tsOrphaned
-		t.orphanedAt = b.now()
-		b.bumpSession(p.sess)
+	case t.state == tsAnswered && !t.delivered && !t.lost:
+		t.lost = true
+	default:
+		return
+	}
+	t.orphanedAt = b.now()
+	b.bumpSession(p.sess)
+}
+
+// Delivered tells the broker the reply was written to ARTEX in full. Until
+// then an identical retry gets the same reply again.
+func (p *Pending) Delivered() {
+	p.b.mu.Lock()
+	defer p.b.mu.Unlock()
+	if p.turn.state == tsAnswered && p.turn.conn == p.conn {
+		p.turn.delivered = true
+		p.turn.lost = false
 	}
 }
 
 // attachedLocked reports whether some eligible principal is around to claim this
-// turn: a recent brain_next poll from an eligible principal, or a task creation
-// in flight.
+// turn (presentLocked), or a task creation is in flight.
 func (b *Broker) attachedLocked(s *sessionState, t *turn) bool {
 	for _, n := range b.creating {
 		if n > 0 {
@@ -695,18 +864,14 @@ func (b *Broker) attachedLocked(s *sessionState, t *turn) bool {
 	}
 	now := b.now()
 	label := labelOf(s.route)
-	for _, a := range b.attach {
-		if now.Sub(a.at) > b.opts.AttachWindow {
+	for pid := range b.attach {
+		if !b.principalEligibleLocked(pid, s.taskID, label) {
 			continue
 		}
-		if a.taskID != 0 && a.taskID != s.taskID {
-			continue
-		}
-		if len(a.roles) > 0 && !containsRole(a.roles, s.role) {
-			continue
-		}
-		if b.principalEligibleLocked(a.principal, s.taskID, label) {
-			return true
+		for _, a := range b.presentLocked(pid, now) {
+			if a.wants(s.taskID, s.role) {
+				return true
+			}
 		}
 	}
 	return false
@@ -746,13 +911,4 @@ func labelOf(route string) string {
 		return route[len(pfx):]
 	}
 	return ""
-}
-
-func containsRole(rs []core.Role, r core.Role) bool {
-	for _, x := range rs {
-		if x == r {
-			return true
-		}
-	}
-	return false
 }

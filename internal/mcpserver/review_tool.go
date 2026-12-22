@@ -32,15 +32,16 @@ func (s *Server) artexReview(ctx context.Context, req *mcp.CallToolRequest, in a
 		return fail(err)
 	}
 	s.record(ctx, p.ID, "artex_review", in.Task, decAllow, outOK)
-	return s.text(renderReview(rep, in, data.scan))
+	return s.text(renderReview(rep, in, data))
 }
 
 // activityChecks are the review checks computed over the activity scan.
 var activityChecks = map[string]bool{"errors_heavy": true, "tokens_by_role": true}
 
-// renderReview prints the report. scan, when the activity was read, adds the
-// activity coverage and the window the activity checks cover.
-func renderReview(rep review.Report, in artexReviewIn, scan *activityScan) string {
+// renderReview prints the report. What data read adds the activity coverage, the
+// window the activity checks cover, and what a check's list left out.
+func renderReview(rep review.Report, in artexReviewIn, data *reviewData) string {
+	scan := data.scan
 	pass, warn, fail, skip := rep.Counts()
 	var l lines
 	l.add("REVIEW task %d — pass %d · warn %d · fail %d · skip %d", rep.TaskID, pass, warn, fail, skip)
@@ -54,6 +55,9 @@ func renderReview(rep review.Report, in artexReviewIn, scan *activityScan) strin
 		if scan != nil && activityChecks[c.ID] && c.Status != review.Skip {
 			// The window is stated here, so the engine's generic wording goes.
 			summary = strings.TrimSuffix(summary, " in the recent window") + " (" + scan.window() + ")"
+		}
+		if note := data.notes[c.ID]; note != "" {
+			summary += " (" + note + ")"
 		}
 		l.add("[%s] %s — %s%s", strings.ToUpper(c.Status), c.Title, summary, idsSuffix(c.IDs))
 	}

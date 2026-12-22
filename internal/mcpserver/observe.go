@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -156,11 +157,15 @@ func (s *Server) artexTask(ctx context.Context, req *mcp.CallToolRequest, in art
 		}
 	}
 	if want["approvals"] {
-		if page, aerr := s.deps.API.InterceptItems(ctx, in.Task, artexapi.InterceptQuery{Status: "pending"}); aerr != nil {
+		if items, total, aerr := pendingApprovals(ctx, s.deps.API, in.Task, approvalPage); aerr != nil {
 			l.add("%s", unavailable("pending approvals", aerr))
 		} else {
-			l.add("pending approvals: %d", len(page.Items))
-			for _, it := range page.Items {
+			shown := ""
+			if total > len(items) {
+				shown = fmt.Sprintf(" (the newest %d shown)", len(items))
+			}
+			l.add("pending approvals: %d%s", total, shown)
+			for _, it := range items {
 				l.add("  #%s %s (agent %s) — human decision only", it.ID, it.ToolName, oneLine(it.AgentName, 40))
 			}
 		}
@@ -205,7 +210,7 @@ const intentsShown = 100
 func (s *Server) addIntents(ctx context.Context, l *lines, task int64) {
 	dbFailed := false
 	if s.deps.DB != nil {
-		ins, err := s.deps.DB.Intents(ctx, task, nil, intentsShown+1)
+		ins, err := s.deps.DB.Intents(ctx, task, nil, 0, intentsShown+1)
 		dbFailed = err != nil
 		if err == nil {
 			more := len(ins) > intentsShown
@@ -381,7 +386,7 @@ func nodeActivityText(ctx context.Context, r activityReader, task, node int64) s
 type artexActivityIn struct {
 	Task          int64  `json:"task" jsonschema:"the task id"`
 	Intent        *int64 `json:"intent,omitempty" jsonschema:"only this intent's activity"`
-	Session       string `json:"session,omitempty" jsonschema:"plan | main | main:N | intent:<id>"`
+	Session       string `json:"session,omitempty" jsonschema:"plan | main | main:N | intent:<id>; left out: the whole task"`
 	Before        *int64 `json:"before,omitempty" jsonschema:"page back from this activity id"`
 	Limit         *int   `json:"limit,omitempty" jsonschema:"rows to return (default 20, max 500)"`
 	IncludeDetail bool   `json:"include_detail,omitempty" jsonschema:"include tool input/output, size-capped"`
@@ -399,7 +404,7 @@ func (s *Server) artexActivity(ctx context.Context, req *mcp.CallToolRequest, in
 	if in.Intent != nil && *in.Intent > 0 {
 		hq.Session = fmt.Sprintf("intent:%d", *in.Intent)
 	}
-	hist, err := s.deps.API.ActivityHistory(ctx, in.Task, hq)
+	hist, whole, note, err := s.activityPage(ctx, in.Task, hq)
 	if err != nil {
 		s.record(ctx, p.ID, "artex_activity", in.Task, decAllow, outcomeFor(err))
 		return fail(apiError(err))
@@ -407,7 +412,11 @@ func (s *Server) artexActivity(ctx context.Context, req *mcp.CallToolRequest, in
 	items := hist.Items
 	rows := make([]string, len(items))
 	for i, a := range items {
-		rows[i] = fmt.Sprintf("  #%d %s %s%s %s", a.Seq, a.Kind, a.Tool, errWord(a.IsError), oneLine(a.Summary, 100))
+		who := ""
+		if whole {
+			who = feedWho(a)
+		}
+		rows[i] = fmt.Sprintf("  #%d %s%s %s%s %s", a.Seq, who, a.Kind, a.Tool, errWord(a.IsError), oneLine(a.Summary, 100))
 		if in.IncludeDetail && len(items) <= 20 {
 			if d, derr := s.deps.API.ActivityDetail(ctx, in.Task, a.Seq); derr != nil {
 				rows[i] += "\n      " + unavailable("detail", derr)
@@ -419,7 +428,7 @@ func (s *Server) artexActivity(ctx context.Context, req *mcp.CallToolRequest, in
 	s.record(ctx, p.ID, "artex_activity", in.Task, decAllow, outOK)
 	// The page is oldest first and pages back: rows that do not fit are held
 	// back from its start, and before= continues from the oldest row shown.
-	return s.text(fitRows(s.viewCap(), len(rows), func(n int) string {
+	return s.text(note + fitRows(s.viewCap()-len(note), len(rows), func(n int) string {
 		held := len(rows) - n
 		before := hist.EarliestCursor
 		if held > 0 {
@@ -444,6 +453,56 @@ func (s *Server) artexActivity(ctx context.Context, req *mcp.CallToolRequest, in
 		}
 		return l.String()
 	}))
+}
+
+// activityPage reads one page of a session's activity, or of the whole task's
+// when no session is named (whole). ARTEX's API lists one session at a time, the
+// main agent's by default; the whole feed comes from the database, and note says
+// what is shown when that cannot be read.
+func (s *Server) activityPage(ctx context.Context, task int64, hq artexapi.HistoryQuery) (hist *artexapi.ActivityHistory, whole bool, note string, err error) {
+	if hq.Session == "" {
+		if s.deps.DB != nil {
+			if hist, err = taskFeed(ctx, s.deps.DB, task, hq.Before, hq.Limit); err == nil {
+				return hist, true, "", nil
+			}
+			s.log.Warn("task activity not read from the database", "task", task, "err", err)
+		}
+		note = "(the main agent's session only: the read-only database is needed for the whole task's feed; use session=plan or intent=<id> for the others)\n"
+	}
+	hist, err = s.deps.API.ActivityHistory(ctx, task, hq)
+	return hist, false, note, err
+}
+
+// feedReader is the part of *artexdb.DB the whole-task feed uses.
+type feedReader interface {
+	ActivityBefore(ctx context.Context, taskID, before int64, limit int) ([]artexdb.Activity, error)
+}
+
+// taskFeed reads one page of a task's activity over all its sessions, oldest
+// first like ARTEX's own pages.
+func taskFeed(ctx context.Context, db feedReader, task, before int64, limit int) (*artexapi.ActivityHistory, error) {
+	acts, err := db.ActivityBefore(ctx, task, before, limit+1) // one more tells whether older rows exist
+	if err != nil {
+		return nil, err
+	}
+	page := &artexapi.ActivityHistory{EarliestCursor: before, HasMore: len(acts) > limit}
+	for _, a := range slices.Backward(acts[:min(len(acts), limit)]) {
+		page.Items = append(page.Items, artexapi.Activity{Seq: a.ID, IntentID: artexapi.ID(a.NodeID), Worker: a.Worker,
+			Kind: a.Kind, Tool: a.Tool, IsError: a.IsError, Summary: a.Summary, MainSeg: a.MainSeg})
+	}
+	if len(page.Items) > 0 {
+		page.EarliestCursor = page.Items[0].Seq
+	}
+	return page, nil
+}
+
+// feedWho names the session of a row in the whole task's feed.
+func feedWho(a artexapi.Activity) string {
+	who := orDash(oneLine(a.Worker, 40))
+	if a.IntentID > 0 {
+		who += fmt.Sprintf(" intent %s", a.IntentID)
+	}
+	return "[" + who + "] "
 }
 
 // --- artex_findings ---------------------------------------------------------
@@ -570,14 +629,17 @@ func (s *Server) artexTraffic(ctx context.Context, req *mcp.CallToolRequest, in 
 		return fail(apiError(err))
 	}
 	s.record(ctx, p.ID, "artex_traffic", in.Task, decAllow, outOK)
+	// Enabled is ARTEX's capture switch now; the exchanges recorded earlier are
+	// listed either way.
+	note := ""
 	if !page.Enabled {
-		return s.text("traffic capture is not enabled for this task")
+		note = "ARTEX's traffic capture is off now: new requests are not recorded\n"
 	}
 	rows := make([]string, len(page.Exchanges))
 	for i, e := range page.Exchanges {
 		rows[i] = fmt.Sprintf("  %s · %s %s · %d · %s · %dB", e.ID, e.Method, oneLine(e.URL, 80), e.Status, e.Host, e.RespLen)
 	}
-	return s.text(fitList(s.viewCap(), rows, page.Total, "exchange(s); fetch one with exchange=<id>:",
+	return s.text(note + fitList(s.viewCap()-len(note), rows, page.Total, "exchange(s); fetch one with exchange=<id>:",
 		"exchange(s) not shown: narrow with host, method, path, status or q"))
 }
 

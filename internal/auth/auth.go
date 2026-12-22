@@ -6,7 +6,9 @@
 // grants (a turn addressed to an agent, a task created by an agent) are
 // persisted through a GrantStore, implemented by internal/turnlog. A Policy
 // reloads the file atomically when it changes; an invalid file denies
-// everything until it is fixed. Admin edits the file for the CLI.
+// everything until it is fixed. When the automatic grants cannot be read, the
+// file still applies, no automatic grant holds, and the load is retried.
+// Admin edits the file for the CLI.
 package auth
 
 import (
@@ -57,6 +59,7 @@ type Policy struct {
 	auto    map[string]map[int64]grantSet // principal ID → task → automatic grants
 	stamp   os.FileInfo                   // the file as last read; nil if it could not be opened
 	loadErr error
+	retry   bool // the automatic grants could not be read: load them again at the next poll
 	changed chan struct{}
 }
 
@@ -92,8 +95,13 @@ func Open(ctx context.Context, path string, store GrantStore, opts Options) (*Po
 }
 
 // Reload re-reads the tokens file and the automatic grants and swaps them in
-// at once. On failure every check denies until a later reload succeeds.
-// Changed fires either way.
+// at once. Changed fires whatever the outcome.
+//
+// An invalid file denies every check until a later reload succeeds. When the
+// file is valid but the automatic grants cannot be read, the file's principals
+// and explicit grants apply, so a revocation in it takes effect; no automatic
+// grant holds, because one may have been withdrawn too; and Run tries again at
+// every poll. Reload returns an error in both cases.
 func (p *Policy) Reload(ctx context.Context) error {
 	p.writeMu.Lock()
 	defer p.writeMu.Unlock()
@@ -106,26 +114,33 @@ func (p *Policy) Reload(ctx context.Context) error {
 			err = fmt.Errorf("tokens file %s: %w", p.path, err)
 		}
 	}
+	valid := err == nil
 	var auto map[string]map[int64]grantSet
-	if err == nil {
-		auto, err = p.loadAuto(ctx)
+	if valid {
+		if auto, err = p.loadAuto(ctx); err != nil {
+			auto = map[string]map[int64]grantSet{}
+		}
 	}
 
 	p.mu.Lock()
+	known := p.retry && valid && err != nil // still failing: already logged
 	p.stamp = fi
-	if err != nil {
-		p.valid, p.pol, p.auto, p.loadErr = false, nil, nil, err
-	} else {
-		p.valid, p.pol, p.auto, p.loadErr = true, pol, auto, nil
-	}
+	p.valid, p.pol, p.auto, p.loadErr = valid, pol, auto, err
+	p.retry = valid && err != nil
 	p.signalLocked()
 	p.mu.Unlock()
 
-	if err != nil {
+	switch {
+	case !valid:
 		p.log.Error("access policy invalid; denying all MCP access", "err", err)
+	case err != nil && !known:
+		p.log.Error("automatic grants could not be read; denying them and trying again", "err", err)
+	case err == nil:
+		p.log.Info("access policy loaded", "principals", len(pol.byID))
+	}
+	if err != nil {
 		return fmt.Errorf("auth: %w", err)
 	}
-	p.log.Info("access policy loaded", "principals", len(pol.byID))
 	return nil
 }
 
@@ -148,8 +163,9 @@ func (p *Policy) loadAuto(ctx context.Context) (map[string]map[int64]grantSet, e
 	return auto, nil
 }
 
-// Run reloads the policy when the file changes (checked every PollInterval)
-// and on SIGHUP, until ctx is done.
+// Run reloads the policy when the file changes or the automatic grants are
+// still to be read (checked every PollInterval), and on SIGHUP, until ctx is
+// done.
 func (p *Policy) Run(ctx context.Context) {
 	hup := make(chan os.Signal, 1)
 	signal.Notify(hup, syscall.SIGHUP)
@@ -163,11 +179,17 @@ func (p *Policy) Run(ctx context.Context) {
 		case <-hup:
 			_ = p.Reload(ctx)
 		case <-t.C:
-			if p.fileChanged() {
+			if p.fileChanged() || p.retryDue() {
 				_ = p.Reload(ctx)
 			}
 		}
 	}
+}
+
+func (p *Policy) retryDue() bool {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.retry
 }
 
 func (p *Policy) fileChanged() bool {
@@ -197,14 +219,15 @@ func (p *Policy) Changed() <-chan struct{} {
 	return p.changed
 }
 
-// Valid reports whether the current policy loaded cleanly.
+// Valid reports whether the tokens file loaded cleanly.
 func (p *Policy) Valid() bool {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	return p.valid
 }
 
-// Err returns the reason the policy is invalid, or nil.
+// Err returns the reason the policy is invalid, or lacks its automatic grants,
+// or nil.
 func (p *Policy) Err() error {
 	p.mu.RLock()
 	defer p.mu.RUnlock()

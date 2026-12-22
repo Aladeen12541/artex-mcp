@@ -60,8 +60,8 @@ model_port:
   header_deadline: 4m
 
 routing:
-  # A turn goes straight to on_absent when no agent that may serve it has
-  # polled brain_next within this window.
+  # A turn goes straight to on_absent when no agent that may serve it holds a
+  # lease or has polled brain_next within this window.
   attach_window: 90s
   # How long a turn waits for an attached agent to claim it before on_absent
   # applies. Must be below model_port.header_deadline.
@@ -96,8 +96,8 @@ brain:
   max_wait: 40s
   # Characters per view page (1000 to 1000000); brain_read pages the rest.
   view_chars: 20000
-  # When ARTEX drops a turn's connection, the turn stays open this long for a
-  # retry before it is cancelled (at most 5m).
+  # When ARTEX drops a turn's connection, the turn (and a reply ARTEX has not
+  # received) is kept this long for a retry before it is cancelled (at most 5m).
   orphan_grace: 20s
 
 # Operator actions that stay refused unless enabled here. The caller also

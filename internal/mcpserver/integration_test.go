@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
@@ -32,16 +33,42 @@ type fakeArtex struct {
 	profiles       []fakeProfile // nil serves defaultProfiles
 	profilesStatus int           // non-zero answers GET /api/llm/profiles with this status
 	failures       map[string]fakeFailure
-	lists          fakeLists // the paged lists served; a zero count answers 404
+	lists          fakeLists  // the paged lists served; a zero count answers 404
+	goals          []fakeGoal // every task's goals; nil answers 404
+}
+
+// fakeGoal is one goal as GET /api/tasks/{id}/goals lists it.
+type fakeGoal struct {
+	ID        int64  `json:"id"`
+	Text      string `json:"text"`
+	VulnClass string `json:"vulnclass"`
+	State     string `json:"state"`
+}
+
+// setGoals sets the goals the fake ARTEX serves.
+func (f *fakeArtex) setGoals(gs ...fakeGoal) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.goals = gs
+}
+
+// goalList copies the goals as they are now.
+func (f *fakeArtex) goalList() []fakeGoal {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.goals)
 }
 
 // fakeLists sizes the lists the fake ARTEX serves, each row with a long
 // summary: the activity history (ids 1..History), one page of graph nodes
-// and one page of traffic exchanges, each of a larger total.
+// and one page of traffic exchanges, each of a larger total. Approvals are
+// pending approval requests, paged by ARTEX's rules.
 type fakeLists struct {
 	History                  int
 	Nodes, NodesTotal        int
 	Exchanges, ExchangeTotal int
+	CaptureOff               bool
+	Approvals                []artexapi.InterceptItem // newest first
 }
 
 // serveLists sets the paged lists the fake ARTEX serves.
@@ -178,6 +205,15 @@ func (f *fakeArtex) handler() http.Handler {
 		}
 		writeJSON(w, map[string]any{"items": items, "snapshot_cursor": n, "earliest_cursor": first, "has_more": first > 1})
 	})
+	// The feed after since, oldest first; ids 1..History.
+	mux.HandleFunc("GET /api/exploration/activity", func(w http.ResponseWriter, r *http.Request) {
+		n, since := int64(f.listSizes().History), pathInt(r.URL.Query().Get("since"))
+		items := []any{}
+		for seq := since + 1; seq <= n; seq++ {
+			items = append(items, map[string]any{"seq": seq, "kind": "tool_result", "tool": "Bash", "summary": fmt.Sprintf("row %d", seq)})
+		}
+		writeJSON(w, map[string]any{"items": items, "cursor": max(n, since)})
+	})
 	mux.HandleFunc("GET /api/exploration/nodes", func(w http.ResponseWriter, r *http.Request) {
 		l := f.listSizes()
 		if l.Nodes == 0 {
@@ -192,7 +228,7 @@ func (f *fakeArtex) handler() http.Handler {
 	})
 	mux.HandleFunc("GET /api/traffic", func(w http.ResponseWriter, r *http.Request) {
 		l := f.listSizes()
-		if l.Exchanges == 0 {
+		if l.Exchanges == 0 && !l.CaptureOff {
 			http.NotFound(w, r)
 			return
 		}
@@ -201,7 +237,66 @@ func (f *fakeArtex) handler() http.Handler {
 			ex = append(ex, map[string]any{"id": fmt.Sprintf("x%d", i+1), "method": "GET", "host": "target.example", "status": 200,
 				"url": "http://target.example/" + strings.Repeat("p", 100)})
 		}
-		writeJSON(w, map[string]any{"enabled": true, "total": l.ExchangeTotal, "page": 1, "size": l.Exchanges, "exchanges": ex})
+		writeJSON(w, map[string]any{"enabled": !l.CaptureOff, "total": l.ExchangeTotal, "page": 1, "size": l.Exchanges, "exchanges": ex})
+	})
+	// A filter or a page selects ARTEX's paged list: 20 rows by default, 100 at
+	// most. Without either it returns every row.
+	mux.HandleFunc("GET /api/intercept/task/{id}", func(w http.ResponseWriter, r *http.Request) {
+		if f.failed(w, "GET /api/intercept/task/{id}") {
+			return
+		}
+		all := f.listSizes().Approvals
+		if all == nil {
+			http.NotFound(w, r)
+			return
+		}
+		q := r.URL.Query()
+		var items []artexapi.InterceptItem
+		for _, it := range all {
+			if s := q.Get("status"); s == "" || s == it.Status {
+				items = append(items, it)
+			}
+		}
+		total := len(items)
+		if q.Get("status")+q.Get("page")+q.Get("size") != "" {
+			page, size := int(max(pathInt(q.Get("page")), 1)), int(pathInt(q.Get("size")))
+			if size == 0 {
+				size = 20
+			}
+			size = min(size, 100)
+			items = items[min((page-1)*size, total):min(page*size, total)]
+		}
+		if items == nil {
+			items = []artexapi.InterceptItem{}
+		}
+		writeJSON(w, map[string]any{"items": items, "total": total})
+	})
+	mux.HandleFunc("GET /api/tasks/{id}/goals", func(w http.ResponseWriter, r *http.Request) {
+		if f.failed(w, "GET /api/tasks/{id}/goals") {
+			return
+		}
+		gs := f.goalList()
+		if gs == nil {
+			http.NotFound(w, r)
+			return
+		}
+		writeJSON(w, map[string]any{"goals": gs})
+	})
+	// Like ARTEX, an edit replaces the text and the class: a class that is not
+	// sent is dropped.
+	mux.HandleFunc("PATCH /api/tasks/{id}/goals/{gid}", func(w http.ResponseWriter, r *http.Request) {
+		var body struct{ Text, VulnClass string }
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		for i := range f.goals {
+			if g := &f.goals[i]; g.ID == pathInt(r.PathValue("gid")) {
+				g.Text, g.VulnClass = body.Text, body.VulnClass
+				writeJSON(w, *g)
+				return
+			}
+		}
+		http.NotFound(w, r)
 	})
 	mux.HandleFunc("GET /api/llm/profiles", func(w http.ResponseWriter, _ *http.Request) {
 		f.mu.Lock()
@@ -698,6 +793,69 @@ func TestTaskCreateSucceedsAndGrantsCreator(t *testing.T) {
 		if !rig.access.Has("p-codex", 77, g) {
 			t.Errorf("creator should hold %s on the new task", g)
 		}
+	}
+}
+
+// failingGrants is an Access whose automatic grants cannot be stored.
+type failingGrants struct{ *fakes.Access }
+
+func (failingGrants) GrantAuto(context.Context, string, int64, []core.Grant, string) error {
+	return errors.New("disk full")
+}
+
+// ARTEX has the task even when its creator's access could not be stored: the
+// answer says both, so that the agent does not create the task again.
+func TestTaskCreateSaysWhenAccessWasNotGranted(t *testing.T) {
+	rig := newRigWith(t, func(d *Deps) { d.Access = failingGrants{d.Access.(*fakes.Access)} })
+	a := rig.connect(t, "tok-codex")
+	res, err := a.Call(t.Context(), "artex_task_create", map[string]any{"name": "Zeta", "goal": "find a bug", "brain": "self"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.IsError || !contains(res.Text, "created task #77") {
+		t.Fatalf("the task exists: %s", res.Describe())
+	}
+	if contains(res.Text, "You now hold") || !contains(res.Text, "do not create it again") || !contains(res.Text, "token grant --label codex --task 77 session,review,operator") {
+		t.Errorf("the answer hides that access was not granted:\n%s", res.Text)
+	}
+	if contains(res.Text, "disk full") {
+		t.Errorf("the answer shows a server error:\n%s", res.Text)
+	}
+}
+
+// ARTEX drops the vulnerability class of an edit that does not send one.
+func TestGoalEditKeepsTheVulnClass(t *testing.T) {
+	rig := newRig(t)
+	rig.artex.setGoals(fakeGoal{ID: 4, Text: "other", VulnClass: "SSRF", State: "open"}, fakeGoal{ID: 5, Text: "old", VulnClass: "IDOR", State: "open"})
+	a := rig.connect(t, "tok-codex")
+	edit := func(args map[string]any) fakeagent.Result {
+		t.Helper()
+		args["task"], args["action"], args["goal"] = 1, "edit", 5
+		res, err := a.Call(t.Context(), "artex_goal", args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	if res := edit(map[string]any{"text": "new"}); res.IsError || !contains(res.Text, "IDOR") {
+		t.Errorf("edit: %s", res.Describe())
+	}
+	if g := rig.artex.goalList()[1]; g.Text != "new" || g.VulnClass != "IDOR" {
+		t.Errorf("after an edit without a class: %+v", g)
+	}
+	if res := edit(map[string]any{"text": "new", "vulnclass": "XSS"}); res.IsError {
+		t.Errorf("edit: %s", res.Describe())
+	}
+	if g := rig.artex.goalList()[1]; g.VulnClass != "XSS" {
+		t.Errorf("after an edit with a class: %+v", g)
+	}
+	// The class cannot be read, so the edit would drop it: nothing is changed.
+	rig.artex.failRoute("GET /api/tasks/{id}/goals", 500, `{"error":"boom"}`)
+	if res := edit(map[string]any{"text": "newer"}); !res.IsError {
+		t.Errorf("edit without the current class: %s", res.Describe())
+	}
+	if g := rig.artex.goalList()[1]; g.Text != "new" || g.VulnClass != "XSS" {
+		t.Errorf("after a refused edit: %+v", g)
 	}
 }
 

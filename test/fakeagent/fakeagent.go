@@ -291,14 +291,28 @@ func ParseOutcome(r Result) Outcome {
 }
 
 // pageFooterRE matches the footer brain_read puts on a page with more after
-// it (internal/delta pageText).
-var pageFooterRE = regexp.MustCompile(`\n… \[\+\d+ chars — brain_read part=(?:history|system|tools) offset=(\d+)\]$`)
+// it (internal/delta pagePointer); resumeRE and cutRE the markers a page adds
+// when it starts, or ends, inside a framed tool result.
+var (
+	pageFooterRE = regexp.MustCompile(`\n… \[\+\d+ chars — brain_read part=(?:history|system|tools) offset=(\d+)\]$`)
+	resumeRE     = regexp.MustCompile(`^<<<UNTRUSTED_OUTPUT id=[0-9a-f]+ · continued — [^\n]*>>>\n`)
+	cutRE        = regexp.MustCompile(`\n<<<END UNTRUSTED_OUTPUT id=[0-9a-f]+>>>$`)
+)
+
+// joinPage appends a page to the text read so far. A page that resumes a
+// framed tool result drops its own opening marker and the closing marker the
+// page before it added.
+func joinPage(text, page string) string {
+	if m := resumeRE.FindString(page); m != "" {
+		return cutRE.ReplaceAllString(text, "") + page[len(m):]
+	}
+	return text + page
+}
 
 // ReadAll reads a whole brain_read part (history, system or tools), page by
 // page; each page fits artex-mcp's result cap.
 func (a *Agent) ReadAll(ctx context.Context, session, part string) (string, error) {
-	var b strings.Builder
-	offset := 0
+	text, offset := "", 0
 	for range 10000 {
 		r, err := a.Call(ctx, "brain_read", map[string]any{"session": session, "part": part, "offset": offset})
 		if err != nil {
@@ -310,15 +324,15 @@ func (a *Agent) ReadAll(ctx context.Context, session, part string) (string, erro
 		m := pageFooterRE.FindStringSubmatchIndex(r.Text)
 		if m == nil {
 			if offset > 0 || r.Text != "(empty)" {
-				b.WriteString(r.Text)
+				text = joinPage(text, r.Text)
 			}
-			return b.String(), nil
+			return text, nil
 		}
 		next, _ := strconv.Atoi(r.Text[m[2]:m[3]])
 		if next <= offset {
 			return "", fmt.Errorf("brain_read: page at offset %d does not advance", offset)
 		}
-		b.WriteString(r.Text[:m[0]])
+		text = joinPage(text, r.Text[:m[0]])
 		offset = next
 	}
 	return "", errors.New("brain_read: too many pages")

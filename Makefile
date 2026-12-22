@@ -39,7 +39,7 @@ headercheck:
 	ARTEX_SRC='$(ARTEX_SRC)' GO='$(GO)' test/compat.sh headercheck
 
 # ARTEX main and the Norma it pins, fetched into a temporary directory
-# (ARTEX_SRC is only read): header check, N1–N12, then E1 in artex-lab rebuilt
+# (ARTEX_SRC is only read): header check, N1–N13, then E1 in artex-lab rebuilt
 # on ARTEX main. The lab's state is saved first and put back afterwards, with
 # the lab rebuilt on ARTEX_SRC (test/compat.sh restore after an interruption).
 compat:

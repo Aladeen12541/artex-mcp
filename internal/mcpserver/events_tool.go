@@ -30,6 +30,14 @@ func (s *Server) artexEvents(ctx context.Context, req *mcp.CallToolRequest, in a
 		s.record(ctx, p.ID, "artex_events", in.Task, decAllow, outError)
 		return fail(err)
 	}
+	// Access may have been withdrawn during the wait (plan §6.12).
+	if _, err := s.principal(req); err != nil {
+		s.record(ctx, p.ID, "artex_events", in.Task, decDeny, outDenied)
+		return fail(err)
+	}
+	if err := s.require(ctx, p, "artex_events", in.Task, core.GrantReview); err != nil {
+		return fail(err)
+	}
 	out, err := s.fitEvents(res)
 	if err != nil {
 		s.record(ctx, p.ID, "artex_events", in.Task, decAllow, outError)

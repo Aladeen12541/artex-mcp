@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -19,6 +20,7 @@ import (
 	"artex-mcp/internal/artexapi"
 	"artex-mcp/internal/broker"
 	"artex-mcp/internal/core"
+	"artex-mcp/internal/session"
 	"artex-mcp/internal/status"
 )
 
@@ -510,8 +512,18 @@ func (s *Server) brainReply(ctx context.Context, req *mcp.CallToolRequest, in br
 		calls[i] = broker.ToolCall{Name: c.Name, Arguments: args}
 	}
 	r := broker.Reply{Text: in.Text, Rationale: in.Rationale, ToolCalls: calls, Force: in.Force}
-	res, err := s.deps.Broker.Reply(ctx, p, in.Session, in.Lease, r, waitDur(in.WaitS))
-	return s.finishWait(ctx, p, "brain_reply", in.Session, res, err)
+	res, err := s.deps.Broker.Answer(p, in.Session, in.Lease, r)
+	if err != nil || res.Kind != "delivered" {
+		return s.finishWait(ctx, p, "brain_reply", in.Session, res, err)
+	}
+	// ARTEX has the reply from here on: audit it now, not after a wait that
+	// the client may not sit out.
+	s.record(ctx, p.ID, "brain_reply", s.taskOfSession(context.WithoutCancel(ctx), in.Session), decAllow, outOK)
+	res, err = s.deps.Broker.Wait(ctx, p, in.Session, in.Lease, waitDur(in.WaitS))
+	if err != nil {
+		return fail(fmt.Errorf("your reply was delivered, but waiting for the next turn failed: %w", err))
+	}
+	return s.renderWait(ctx, p, in.Session, res)
 }
 
 type brainWaitIn struct {
@@ -531,60 +543,98 @@ func (s *Server) brainWait(ctx context.Context, req *mcp.CallToolRequest, in bra
 
 // finishWait records and renders a broker WaitResult.
 func (s *Server) finishWait(ctx context.Context, p core.Principal, op, sessionID string, res broker.WaitResult, err error) (*mcp.CallToolResult, any, error) {
-	task := s.taskOfSession(ctx, sessionID)
+	task := s.taskOfSession(context.WithoutCancel(ctx), sessionID)
 	if err != nil {
 		s.record(ctx, p.ID, op, task, decDeny, brokerOutcome(err))
 		return fail(err)
 	}
-	s.record(ctx, p.ID, op, task, decAllow, outOK)
+	outcome := outOK
+	if op == "brain_reply" { // not delivered: the turn was gone
+		outcome = outConflict
+	}
+	s.record(ctx, p.ID, op, task, decAllow, outcome)
+	return s.renderWait(ctx, p, sessionID, res)
+}
+
+func (s *Server) renderWait(ctx context.Context, p core.Principal, sessionID string, res broker.WaitResult) (*mcp.CallToolResult, any, error) {
 	switch res.Kind {
 	case "delta":
-		return s.text(res.Text)
+		// Views leave room for these lines (the broker's resultOverhead).
+		head := ""
+		if res.Repeat {
+			head = "YOUR TURN: ARTEX still waits for your brain_reply to this turn, which you have seen before.\n"
+		}
+		return s.text(head + waitingLine(res.Waiting) + res.Text)
 	case "running":
-		return s.text(s.renderRunning(ctx, sessionID, task, res.InFlight))
+		return s.text(s.renderRunning(ctx, p, sessionID, res))
 	case "ended":
 		return s.text("ended: the turn finished with a text-only reply and no follow-up. Call brain_release(session, lease, queue) to free the session.")
 	case "cancelled":
-		return s.textf("cancelled: %s", orText(res.Reason, "ARTEX ended the turn"))
+		return s.textf("cancelled: %s. Your lease on this session is over; go back to brain_next.", strings.TrimSuffix(orText(res.Reason, "ARTEX ended the turn"), "."))
 	default:
 		return s.text(res.Kind)
 	}
 }
 
+// waitingLine tells an agent busy in one session that others wait for it.
+func waitingLine(n int) string {
+	if n == 0 {
+		return ""
+	}
+	return fmt.Sprintf("ALSO WAITING: %d other session(s) you may serve have no agent yet (brain_next lists them).\n", n)
+}
+
 // renderRunning enriches a running result with waiting_on, matching ARTEX's
-// pending approval items to the tool calls in flight (plan decision 5).
-func (s *Server) renderRunning(ctx context.Context, sessionID string, task int64, inflight []broker.ToolCall) string {
+// pending approval items to the tool calls in flight (plan decision 5). Once
+// no turn has come for a while it also checks in ARTEX that one still can.
+func (s *Server) renderRunning(ctx context.Context, p core.Principal, sessionID string, res broker.WaitResult) string {
+	id, task := session.Parse(sessionID), s.taskOfSession(ctx, sessionID)
+	note := ""
+	if task > 0 && res.Since >= checkRunningAfter {
+		var over string
+		if over, note = s.runState(ctx, p, id, task); over != "" {
+			return "ended: " + over + ", so no further turn will come for this session. Call brain_release(session, lease, queue), then brain_next."
+		}
+	}
 	var l lines
-	l.add("running: ARTEX is executing this turn's tool call(s). Call brain_wait to continue.")
-	names := make([]string, 0, len(inflight))
-	for _, c := range inflight {
+	if len(res.InFlight) > 0 {
+		l.add("running: ARTEX is executing this turn's tool call(s). Call brain_wait to continue.")
+	} else {
+		l.add("running: ARTEX has not answered yet. Call brain_wait to continue.")
+	}
+	if res.Since >= checkRunningAfter {
+		l.add("no new turn for %s", res.Since.Round(time.Second))
+	}
+	if note != "" {
+		l.add("note: %s", note)
+	}
+	names := make([]string, 0, len(res.InFlight))
+	for _, c := range res.InFlight {
 		names = append(names, c.Name)
 	}
 	if len(names) > 0 {
 		l.add("in flight: %s", strings.Join(names, ", "))
-	}
-	if task > 0 && len(inflight) > 0 {
-		if id, name, ok := s.matchApproval(ctx, task, inflight); ok {
-			l.add("waiting_on: approval #%d (tool %s) — a human must decide it in ARTEX", id, name)
-			return l.String()
+		waitingOn := "tool " + strings.Join(names, ", ")
+		if task > 0 {
+			if id, name, ok := s.matchApproval(ctx, task, res.InFlight); ok {
+				waitingOn = fmt.Sprintf("approval #%d (tool %s) — a human must decide it in ARTEX", id, name)
+			}
 		}
+		l.add("waiting_on: %s", waitingOn)
 	}
-	if len(names) > 0 {
-		l.add("waiting_on: tool %s", strings.Join(names, ", "))
-	}
-	return l.String()
+	return l.String() + waitingLine(res.Waiting)
 }
 
 // matchApproval finds a pending intercept item whose tool and input match a
 // call in flight.
 func (s *Server) matchApproval(ctx context.Context, task int64, inflight []broker.ToolCall) (int64, string, bool) {
-	page, err := s.deps.API.InterceptItems(ctx, task, artexapi.InterceptQuery{Status: "pending"})
-	if err != nil || page == nil {
+	items, _, err := pendingApprovals(ctx, s.deps.API, task, approvalCap)
+	if err != nil {
 		return 0, "", false
 	}
 	var nameOnly *artexapi.InterceptItem
-	for i := range page.Items {
-		it := &page.Items[i]
+	for i := range items {
+		it := &items[i]
 		if it.Status != "pending" {
 			continue
 		}
@@ -628,7 +678,7 @@ func (s *Server) brainRelease(ctx context.Context, req *mcp.CallToolRequest, in 
 	if in.To == "upstream" {
 		return s.textf("released session %s to the upstream: its pending turn and every later turn go to the configured upstream (brain_status lists it as pinned)", in.Session)
 	}
-	return s.textf("released session %s to the queue: any eligible agent can claim its pending turn", in.Session)
+	return s.textf("released session %s to the queue: any eligible agent can claim its pending turn, or its next one if none is pending", in.Session)
 }
 
 // --- helpers ----------------------------------------------------------------
@@ -724,6 +774,9 @@ func joinOrNone(s []string) string {
 func oneLine(s string, max int) string {
 	s = strings.ReplaceAll(strings.ReplaceAll(s, "\n", " "), "\r", " ")
 	if len(s) > max {
+		for max > 0 && !utf8.RuneStart(s[max]) {
+			max--
+		}
 		return s[:max] + "…"
 	}
 	return s

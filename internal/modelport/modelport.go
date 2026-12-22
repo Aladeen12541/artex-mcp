@@ -156,7 +156,7 @@ func (s *Server) ChatCompletions(w http.ResponseWriter, r *http.Request) {
 	case kLocal:
 		s.serveLocal(w, r, parsed, req)
 	case kFail503:
-		s.fail503(w, parsed, dec)
+		s.fail503(w, parsed, dec, s.now())
 	case kAgent:
 		s.serveAgent(w, r, parsed, dec, body, req)
 	}
@@ -188,6 +188,7 @@ type decision struct {
 	route     string // agent | agent:<label>
 	taskID    int64
 	onAbsent  string
+	base      string // the route without a brain_route override; "" if that would be refused
 	principal string // agent:<label> routes: the label's principal ID
 	reason    string // kFail503: the error message ("" = no agent for the task and role)
 }
@@ -213,7 +214,11 @@ func (s *Server) decide(ctx context.Context, parsed session.ID, model string) de
 	var taskID int64
 	var taskOK bool
 	if parsed.TaskBound() && parsed.ExplorationID > 0 && s.resolver != nil {
-		if tid, ok, err := s.resolver.TaskForExploration(ctx, parsed.ExplorationID); err == nil && ok {
+		tid, ok, err := s.resolver.TaskForExploration(ctx, parsed.ExplorationID)
+		switch {
+		case err != nil:
+			s.opts.Logger.Warn("cannot resolve the task of a session", "session", parsed.Raw, "err", err)
+		case ok:
 			taskID, taskOK = tid, true
 		}
 	}
@@ -235,17 +240,17 @@ func (s *Server) decide(ctx context.Context, parsed session.ID, model string) de
 			}
 		}
 	}
-	if route == "" {
+	base := core.RouteUpstream
+	if isAgentModel(model) {
 		switch {
-		case !isAgentModel(model):
-			route = core.RouteUpstream
 		case !parsed.TaskBound():
 			return decision{kind: kFail503, reason: "artex-mcp: no agent for a session that is not bound to a task"}
 		case s.opts.AgentRoles[role] == core.RouteAgent:
-			route = model
-		default:
-			route = core.RouteUpstream
+			base = model
 		}
+	}
+	if route == "" {
+		route = base
 	}
 	if route == core.RouteUpstream {
 		// The task, when known, goes into the turn log (0 otherwise).
@@ -254,7 +259,7 @@ func (s *Server) decide(ctx context.Context, parsed session.ID, model string) de
 	if !taskOK {
 		return decision{kind: kFail503}
 	}
-	dec := decision{kind: kAgent, route: route, taskID: taskID, onAbsent: onAbsent}
+	dec := decision{kind: kAgent, route: route, taskID: taskID, onAbsent: onAbsent, base: base}
 	if strings.HasPrefix(route, core.RouteAgentPrefix) {
 		label := labelOf(route)
 		pr, ok := s.access.PrincipalByLabel(label)
@@ -282,18 +287,47 @@ func labelOf(route string) string {
 // serveUpstream passes the request through; taskID is the turn's task when
 // it is known (any task-bound session), 0 otherwise.
 func (s *Server) serveUpstream(w http.ResponseWriter, r *http.Request, parsed session.ID, body []byte, taskID int64) {
-	started := s.now()
-	res, err := s.up.Passthrough(r.Context(), w, r, body)
-	outcome := core.OutcomeUpstreamed
-	if err != nil {
-		outcome = core.OutcomeFailed
+	if parsed.TaskBound() {
+		s.broker.NoteUpstream(parsed.Raw)
 	}
-	s.record(r, core.TurnRecord{
-		TaskID: taskID, SessionID: parsed.Raw, RouteKind: "upstream",
-		StartedAt: started, EndedAt: s.now(), Outcome: outcome,
-		PromptTokens: res.Usage.PromptTokens, CompletionTokens: res.Usage.CompletionTokens,
-		UsageEstimated: false,
-	})
+	s.passthrough(w, r, body, core.TurnRecord{TaskID: taskID, SessionID: parsed.Raw, StartedAt: s.now()})
+}
+
+// passthrough answers with the upstream's response and records the turn. When
+// the upstream gives no answer ARTEX gets a 502, and when its answer breaks off
+// the connection is aborted: either way ARTEX retries or fails over instead of
+// taking an empty or half answer for a complete one. rec says whose turn it is
+// and when ARTEX sent it.
+func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, body []byte, rec core.TurnRecord) {
+	rec.RouteKind = "upstream"
+	res, err := s.up.Passthrough(r.Context(), w, r, body)
+	rec.EndedAt = s.now()
+	rec.Outcome = upstreamOutcome(r.Context(), res, err)
+	rec.PromptTokens, rec.CompletionTokens = res.Usage.PromptTokens, res.Usage.CompletionTokens
+	s.record(r, rec)
+	if err == nil {
+		return
+	}
+	if r.Context().Err() == nil {
+		s.opts.Logger.Warn("upstream turn failed", "session", rec.SessionID, "status", res.Status, "err", err)
+	}
+	if res.Started {
+		panic(http.ErrAbortHandler)
+	}
+	writeError(w, http.StatusBadGateway, "artex-mcp: no complete answer from the upstream provider", "upstream_error")
+}
+
+// upstreamOutcome classifies a turn sent to the upstream: only an answer
+// counts as served, not a provider's refusal or an answer cut short.
+func upstreamOutcome(ctx context.Context, res upstream.Result, err error) string {
+	switch {
+	case err != nil && ctx.Err() != nil:
+		return core.OutcomeAborted // ARTEX went away
+	case err != nil || res.Status >= http.StatusBadRequest:
+		return core.OutcomeFailed
+	default:
+		return core.OutcomeUpstreamed
+	}
 }
 
 func (s *Server) serveLocal(w http.ResponseWriter, r *http.Request, parsed session.ID, req *oai.Request) {
@@ -320,7 +354,8 @@ func (s *Server) serveLocal(w http.ResponseWriter, r *http.Request, parsed sessi
 	})
 }
 
-func (s *Server) fail503(w http.ResponseWriter, parsed session.ID, dec decision) {
+// fail503 refuses a turn that no agent will answer; started is when ARTEX sent it.
+func (s *Server) fail503(w http.ResponseWriter, parsed session.ID, dec decision, started time.Time) {
 	msg := dec.reason
 	if msg == "" {
 		msg = "artex-mcp: no agent for task " + itoa(dec.taskID) + " role " + string(parsed.Role)
@@ -328,7 +363,7 @@ func (s *Server) fail503(w http.ResponseWriter, parsed session.ID, dec decision)
 	writeError(w, http.StatusServiceUnavailable, msg, "agent_unavailable")
 	s.record(nil, core.TurnRecord{
 		TaskID: dec.taskID, SessionID: parsed.Raw, RouteKind: "agent",
-		StartedAt: s.now(), EndedAt: s.now(), Outcome: core.OutcomeFailed,
+		StartedAt: started, EndedAt: s.now(), Outcome: core.OutcomeFailed,
 	})
 }
 
@@ -349,23 +384,21 @@ func (s *Server) serveAgent(w http.ResponseWriter, r *http.Request, parsed sessi
 		OnAbsent: dec.onAbsent,
 		Request:  req,
 		ReqHash:  hashBody(body),
+
+		DefaultRoute:    dec.base,
+		DefaultOnAbsent: s.opts.DefaultOnAbsent,
 	})
 
 	switch pend.AwaitClaim(ctx) {
 	case broker.DispUpstream:
-		res, err := s.up.Passthrough(ctx, w, r, body)
-		outcome := core.OutcomeUpstreamed
-		if err != nil {
-			outcome = core.OutcomeFailed
-		}
-		s.record(r, core.TurnRecord{TaskID: dec.taskID, SessionID: parsed.Raw, Seq: pend.Seq(), RouteKind: "upstream",
-			StartedAt: started, EndedAt: s.now(), Outcome: outcome,
-			PromptTokens: res.Usage.PromptTokens, CompletionTokens: res.Usage.CompletionTokens})
+		s.passthrough(w, r, body, core.TurnRecord{TaskID: dec.taskID, SessionID: parsed.Raw, Seq: pend.Seq(), StartedAt: started})
 	case broker.DispFail:
-		s.fail503(w, parsed, dec)
+		s.fail503(w, parsed, dec, started)
 	case broker.DispCancelled:
 		s.record(r, core.TurnRecord{TaskID: dec.taskID, SessionID: parsed.Raw, Seq: pend.Seq(), RouteKind: "agent",
 			StartedAt: started, EndedAt: s.now(), Outcome: core.OutcomeCancelled})
+		// Returning would send an empty 200, which reads as an answer.
+		panic(http.ErrAbortHandler)
 	case broker.DispStream:
 		s.streamAgent(w, r, pend, parsed, dec, body, req, started)
 	}
@@ -374,15 +407,19 @@ func (s *Server) serveAgent(w http.ResponseWriter, r *http.Request, parsed sessi
 // streamAgent runs the post-commit loop: commit headers, keep-alive, then stream
 // the reply, copy upstream in, or abort.
 func (s *Server) streamAgent(w http.ResponseWriter, r *http.Request, pend *broker.Pending, parsed session.ID, dec decision, body []byte, req *oai.Request, started time.Time) {
-	ctx := r.Context()
-	principal := pend.ClaimedBy()
-
+	// Every way out records the turn first, naming the agent that holds or
+	// answered it by then: a turn can change hands while the stream is open.
+	record := func(route, outcome string, u oai.Usage) {
+		s.record(r, core.TurnRecord{TaskID: dec.taskID, SessionID: parsed.Raw, Seq: pend.Seq(), PrincipalID: pend.ClaimedBy(),
+			RouteKind: route, StartedAt: started, EndedAt: s.now(), Outcome: outcome,
+			PromptTokens: u.PromptTokens, CompletionTokens: u.CompletionTokens, UsageEstimated: outcome == core.OutcomeAnswered})
+	}
 	if req.Stream {
 		setSSEHeaders(w)
 		w.WriteHeader(http.StatusOK)
 		flush(w)
 		sw := oai.NewStreamWriter(w, req.Model)
-		s.streamLoop(ctx, w, r, pend, parsed, dec, body, req, started, principal, sw.KeepAlive, func(reply *broker.Reply) (oai.Usage, error) {
+		s.streamLoop(w, r, pend, body, record, sw.KeepAlive, func(reply *broker.Reply) (oai.Usage, error) {
 			return streamReply(sw, reply, body)
 		})
 		return
@@ -392,49 +429,56 @@ func (s *Server) streamAgent(w http.ResponseWriter, r *http.Request, pend *broke
 	w.WriteHeader(http.StatusOK)
 	flush(w)
 	keepAlive := func() error { return oai.WriteJSONKeepAlive(w) }
-	s.streamLoop(ctx, w, r, pend, parsed, dec, body, req, started, principal, keepAlive, func(reply *broker.Reply) (oai.Usage, error) {
+	s.streamLoop(w, r, pend, body, record, keepAlive, func(reply *broker.Reply) (oai.Usage, error) {
 		return writeJSONReply(w, req.Model, reply, body)
 	})
 }
 
-func (s *Server) streamLoop(ctx context.Context, w http.ResponseWriter, r *http.Request, pend *broker.Pending, parsed session.ID, dec decision, body []byte, req *oai.Request, started time.Time, principal string, keepAlive func() error, onReply func(*broker.Reply) (oai.Usage, error)) {
+func (s *Server) streamLoop(w http.ResponseWriter, r *http.Request, pend *broker.Pending, body []byte,
+	record func(route, outcome string, u oai.Usage), keepAlive func() error, onReply func(*broker.Reply) (oai.Usage, error)) {
+	ctx := r.Context()
 	ticker := time.NewTicker(s.opts.KeepAlive)
 	defer ticker.Stop()
+	// lost ends a stream ARTEX no longer reads. The turn is held for an
+	// identical retry, and so is a reply that did not get through.
+	lost := func() {
+		record("agent", core.OutcomeAborted, oai.Usage{})
+		pend.Orphan()
+		panic(http.ErrAbortHandler)
+	}
 	for {
 		select {
 		case <-ctx.Done():
-			pend.Orphan()
-			s.record(r, core.TurnRecord{TaskID: dec.taskID, SessionID: parsed.Raw, Seq: pend.Seq(), PrincipalID: principal,
-				RouteKind: "agent", StartedAt: started, EndedAt: s.now(), Outcome: core.OutcomeAborted})
-			return
+			lost()
 		case <-ticker.C:
 			if err := keepAlive(); err != nil {
-				pend.Orphan()
-				panic(http.ErrAbortHandler)
+				lost()
 			}
 		case sig := <-pend.Signals():
 			switch sig.Kind {
 			case broker.SigReply:
+				if ctx.Err() != nil {
+					lost()
+				}
 				usage, err := onReply(sig.Reply)
 				if err != nil {
-					panic(http.ErrAbortHandler)
+					lost()
 				}
-				s.record(r, core.TurnRecord{TaskID: dec.taskID, SessionID: parsed.Raw, Seq: pend.Seq(), PrincipalID: principal,
-					RouteKind: "agent", StartedAt: started, EndedAt: s.now(), Outcome: core.OutcomeAnswered,
-					PromptTokens: usage.PromptTokens, CompletionTokens: usage.CompletionTokens, UsageEstimated: true})
+				pend.Delivered()
+				record("agent", core.OutcomeAnswered, usage)
 				return
 			case broker.SigUpstream:
 				res, err := s.up.StreamInto(ctx, w, flushFunc(w), r.Header.Get("Accept"), r.Header.Get("Content-Type"), body)
+				record("upstream", upstreamOutcome(ctx, res, err), res.Usage)
 				if err != nil {
+					if ctx.Err() == nil {
+						s.opts.Logger.Warn("upstream fallback failed after commit", "seq", pend.Seq(), "status", res.Status, "err", err)
+					}
 					panic(http.ErrAbortHandler)
 				}
-				s.record(r, core.TurnRecord{TaskID: dec.taskID, SessionID: parsed.Raw, Seq: pend.Seq(), PrincipalID: principal,
-					RouteKind: "upstream", StartedAt: started, EndedAt: s.now(), Outcome: core.OutcomeUpstreamed,
-					PromptTokens: res.Usage.PromptTokens, CompletionTokens: res.Usage.CompletionTokens})
 				return
 			case broker.SigAbort:
-				s.record(r, core.TurnRecord{TaskID: dec.taskID, SessionID: parsed.Raw, Seq: pend.Seq(), PrincipalID: principal,
-					RouteKind: "agent", StartedAt: started, EndedAt: s.now(), Outcome: core.OutcomeAborted})
+				record("agent", core.OutcomeAborted, oai.Usage{})
 				panic(http.ErrAbortHandler)
 			}
 		}

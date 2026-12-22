@@ -9,9 +9,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 
@@ -34,9 +36,20 @@ type Client struct {
 
 // Result reports the upstream status and the usage parsed from its response.
 type Result struct {
-	Status    int
+	Status    int  // the upstream's status; 0 when it gave no answer
+	Started   bool // Passthrough: the response to ARTEX has begun, so its status is fixed
 	Usage     oai.Usage
 	HaveUsage bool
+}
+
+// noAnswer wraps a transport or read error without the request URL, which a
+// *url.Error repeats.
+func noAnswer(err error) error {
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		err = ue.Err
+	}
+	return fmt.Errorf("no complete answer from the upstream: %w", err)
 }
 
 // New builds a Client. A nil HTTPClient gets a default with no global timeout
@@ -76,6 +89,10 @@ func (c *Client) buildRequest(ctx context.Context, rawBody []byte, accept, conte
 // headers and body back to w verbatim, with flushing, parsing usage along the
 // way. Use it for upstream routes and for an uncommitted on_absent=upstream /
 // release-to-upstream turn (the status reaches ARTEX exactly).
+//
+// An error means ARTEX has no complete answer, and the caller must not let the
+// response end as if it had one: while Result.Started is false it can still
+// answer with an error status, afterwards it must abort the connection.
 func (c *Client) Passthrough(ctx context.Context, w http.ResponseWriter, orig *http.Request, rawBody []byte) (Result, error) {
 	req, err := c.buildRequest(ctx, rawBody, orig.Header.Get("Accept"), orig.Header.Get("Content-Type"))
 	if err != nil {
@@ -83,27 +100,34 @@ func (c *Client) Passthrough(ctx context.Context, w http.ResponseWriter, orig *h
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return Result{}, err
+		return Result{}, noAnswer(err)
 	}
 	defer resp.Body.Close()
-
-	copyHeaders(w.Header(), resp.Header)
-	w.WriteHeader(resp.StatusCode)
 	flush := flusherOf(w)
 
 	if isSSE(resp.Header.Get("Content-Type")) {
+		copyHeaders(w.Header(), resp.Header)
+		w.WriteHeader(resp.StatusCode)
 		usage, have, err := oai.CopyUsageFromSSE(w, flush, resp.Body)
-		return Result{Status: resp.StatusCode, Usage: usage, HaveUsage: have}, err
+		return Result{Status: resp.StatusCode, Started: true, Usage: usage, HaveUsage: have}, err
 	}
+	// A plain body is read whole first, so that one cut short can still
+	// become an error status.
 	body, err := io.ReadAll(resp.Body)
-	if len(body) > 0 {
-		_, _ = w.Write(body)
-		if flush != nil {
-			flush()
-		}
+	if err != nil {
+		return Result{Status: resp.StatusCode}, noAnswer(err)
 	}
+	copyHeaders(w.Header(), resp.Header)
+	w.WriteHeader(resp.StatusCode)
 	usage, have := oai.ParseUsage(body)
-	return Result{Status: resp.StatusCode, Usage: usage, HaveUsage: have}, err
+	res := Result{Status: resp.StatusCode, Started: true, Usage: usage, HaveUsage: have}
+	if _, err := w.Write(body); err != nil {
+		return res, err
+	}
+	if flush != nil {
+		flush()
+	}
+	return res, nil
 }
 
 // StreamInto forwards rawBody to upstream and copies its SSE body into the
@@ -117,7 +141,7 @@ func (c *Client) StreamInto(ctx context.Context, w io.Writer, flush func(), acce
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return Result{}, err
+		return Result{}, noAnswer(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -128,14 +152,18 @@ func (c *Client) StreamInto(ctx context.Context, w io.Writer, flush func(), acce
 		return Result{Status: resp.StatusCode, Usage: usage, HaveUsage: have}, err
 	}
 	body, err := io.ReadAll(resp.Body)
-	if len(body) > 0 {
-		_, _ = w.Write(body)
-		if flush != nil {
-			flush()
-		}
+	if err != nil {
+		return Result{Status: resp.StatusCode}, noAnswer(err)
 	}
 	usage, have := oai.ParseUsage(body)
-	return Result{Status: resp.StatusCode, Usage: usage, HaveUsage: have}, err
+	res := Result{Status: resp.StatusCode, Usage: usage, HaveUsage: have}
+	if _, err := w.Write(body); err != nil {
+		return res, err
+	}
+	if flush != nil {
+		flush()
+	}
+	return res, nil
 }
 
 // rewriteModel replaces the value of the top-level "model" member with model

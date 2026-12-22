@@ -246,6 +246,7 @@ func FromRequest(req *oai.Request) (tools []string, msgs []Message) {
 
 var (
 	resultHeadRE = regexp.MustCompile(`^── tool result for (\S*) \((.*)\) · (\d+) chars$`)
+	resultEndRE  = regexp.MustCompile(`^\n<<<END UNTRUSTED_OUTPUT id=[0-9a-f]+>>>`)
 	msgStarts    = []string{"\n── ARTEX (user): ", "\n── assistant: ", "\n── tool result for ", "\n── system: "}
 )
 
@@ -277,9 +278,7 @@ func ParseHistory(rendered string) []Message {
 			body := rest[nl2+1 : nl2+1+n]
 			out = append(out, Message{Role: "tool", Text: body, Tool: m[2]})
 			rest = rest[nl2+1+n:]
-			rest = strings.TrimPrefix(rest, "\n")
-			rest = strings.TrimPrefix(rest, "<<<END UNTRUSTED_OUTPUT>>>")
-			s = rest
+			s = rest[len(resultEndRE.FindString(rest)):]
 		case strings.HasPrefix(s, "── ARTEX (user): "):
 			body, rest := untilNext(s[len("── ARTEX (user): "):])
 			out = append(out, Message{Role: "user", Text: body})

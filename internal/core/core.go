@@ -124,7 +124,7 @@ type TurnRecord struct {
 	TaskID           int64 // 0 when the request is not task-bound
 	SessionID        string
 	Seq              int
-	PrincipalID      string // "" unless an agent served the turn
+	PrincipalID      string // the agent that answered the turn, or held it last; "" if none did
 	RouteKind        string // "upstream" | "agent" | "local"
 	StartedAt        time.Time
 	EndedAt          time.Time

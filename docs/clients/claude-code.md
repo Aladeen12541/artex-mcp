@@ -118,7 +118,8 @@ Each step names the tool; Claude Code calls it when you ask in plain words
      operator access at once.
 
    A turn waits for you only if you called `brain_next` within the last 90
-   seconds (`routing.attach_window`); otherwise `on_absent` applies at once.
+   seconds (`routing.attach_window`) or hold a lease; otherwise `on_absent`
+   applies at once.
    So call `brain_next(wait_s=40)` before you create a task in the UI. A task
    you create with `artex_task_create` is covered while it is being created.
 5. **Choose the mode (optional).** With your profile, goals, planner, worker
@@ -252,6 +253,12 @@ artex-mcp, using a fresh `claude-code` token with `--create-tasks`.
 | Denied request | `artex_task` and `artex_control` (pause) on a task without a grant: one-line refusals, recorded as denied in the audit log |
 | Token revocation | right after `token revoke`, a new session had no artex tools |
 | Serving | The model ran these calls in order: `artex_task_create` with `brain: "self"`; `brain_route` (planner, worker and main agent to the upstream); `brain_claim` on the goals session. It answered two turns with `brain_reply`: scope, constraint and goal tool calls, then a text reply that ended the turn. Last came `brain_release(to="upstream")`. The turn log shows both turns answered by `claude-code`. ARTEX's activity shows the three tool calls. The task finished `done` with its goal met |
+
+A second run on 2026-12-22 (Claude Code 2.1.356, `claude -p`, 126 s) did one
+whole job: it created a task with `brain: "self"` against the lab's target and
+answered all 10 turns (goals 2, planner 5, worker 3) until ARTEX marked the task
+`done` with its goal proven. No reply was refused and no lease was lost, with
+the lab's 45 s `lease_ttl`.
 
 Gaps, with workarounds:
 

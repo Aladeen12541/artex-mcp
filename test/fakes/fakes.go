@@ -5,6 +5,7 @@ package fakes
 
 import (
 	"context"
+	"maps"
 	"sync"
 
 	"artex-mcp/internal/core"
@@ -74,6 +75,18 @@ func (a *Access) Revoke(pid string, task int64, g core.Grant) {
 			delete(t, g)
 		}
 	}
+	a.fireLocked()
+}
+
+// RemovePrincipal forgets a principal and its grants, as revoking its token
+// does.
+func (a *Access) RemovePrincipal(pid string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	delete(a.byLabel, a.byID[pid].Label)
+	delete(a.byID, pid)
+	delete(a.grants, pid)
+	maps.DeleteFunc(a.byToken, func(_, id string) bool { return id == pid })
 	a.fireLocked()
 }
 

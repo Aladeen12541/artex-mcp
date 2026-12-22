@@ -294,7 +294,7 @@ func TestIntegrationReadOnlyRoleAndQueries(t *testing.T) {
 	})
 
 	t.Run("intents", func(t *testing.T) {
-		in, err := db.Intents(ctx, f.taskA, nil, 0)
+		in, err := db.Intents(ctx, f.taskA, nil, 0, 0)
 		if err != nil || len(in) != 1 {
 			t.Fatalf("intents A = %+v, %v", in, err)
 		}
@@ -302,24 +302,24 @@ func TestIntegrationReadOnlyRoleAndQueries(t *testing.T) {
 			i.NotBefore != "2026-12-21T10:00:00Z" || i.Owner != "worker-1" || i.Priority != 3 {
 			t.Errorf("intent = %+v", i)
 		}
-		if in, _ := db.Intents(ctx, f.taskA, []string{"done", "open"}, 10); len(in) != 0 {
+		if in, _ := db.Intents(ctx, f.taskA, []string{"done", "open"}, 0, 10); len(in) != 0 {
 			t.Errorf("state filter: %+v", in)
 		}
-		if in, _ := db.Intents(ctx, f.taskB, []string{"done"}, 10); len(in) != 1 || in[0].ID != f.intentB {
+		if in, _ := db.Intents(ctx, f.taskB, []string{"done"}, 0, 10); len(in) != 1 || in[0].ID != f.intentB {
 			t.Errorf("intents B = %+v", in)
 		}
-		if in, _ := db.Intents(ctx, f.taskC, nil, 10); len(in) != 0 {
+		if in, _ := db.Intents(ctx, f.taskC, nil, 0, 10); len(in) != 0 {
 			t.Errorf("intents of the deleted task: %+v", in)
 		}
 	})
 
 	t.Run("facts goals findings", func(t *testing.T) {
-		facts, err := db.Facts(ctx, f.taskA, 0)
+		facts, err := db.Facts(ctx, f.taskA, 0, 0)
 		if err != nil || len(facts) != 1 {
 			t.Fatalf("facts A = %+v, %v", facts, err)
 		}
 		if x := facts[0]; x.ID != f.factA || x.ProvenanceActivityID != f.act1A || x.IntentID != f.intentA ||
-			x.Source != "http" || x.Provenance != "recorded_activity" || x.Confidence != "high" {
+			x.Source != "http" || x.Provenance != "recorded_activity" || x.ProvenanceKind != "tool" || x.Confidence != "high" {
 			t.Errorf("fact = %+v", x)
 		}
 		goals, err := db.Goals(ctx, f.taskA)
@@ -332,7 +332,7 @@ func TestIntegrationReadOnlyRoleAndQueries(t *testing.T) {
 		if g := goals[1]; g.ID != f.waivedGoalA || !g.WaivedByOperator || g.WaiverReason != "out of scope" || len(g.ProofIDs) != 0 {
 			t.Errorf("waived goal = %+v", g)
 		}
-		fn, err := db.FindingNodes(ctx, f.taskA, 0)
+		fn, err := db.FindingNodes(ctx, f.taskA, 0, 0)
 		if err != nil || len(fn) != 1 {
 			t.Fatalf("finding nodes A = %+v, %v", fn, err)
 		}
@@ -340,8 +340,23 @@ func TestIntegrationReadOnlyRoleAndQueries(t *testing.T) {
 			x.VerificationStatus != "verified" || x.Severity != "high" || x.IntentID != f.intentA {
 			t.Errorf("finding node = %+v", x)
 		}
-		if facts, _ := db.Facts(ctx, f.taskB, 0); len(facts) != 1 || facts[0].ID != f.factB {
+		if facts, _ := db.Facts(ctx, f.taskB, 0, 0); len(facts) != 1 || facts[0].ID != f.factB {
 			t.Errorf("facts B = %+v", facts)
+		}
+	})
+
+	t.Run("graph pages", func(t *testing.T) {
+		for name, page := range map[string]func(before int64) (int, error){
+			"facts":    func(b int64) (int, error) { r, err := db.Facts(ctx, f.taskA, b, 1); return len(r), err },
+			"intents":  func(b int64) (int, error) { r, err := db.Intents(ctx, f.taskA, nil, b, 1); return len(r), err },
+			"findings": func(b int64) (int, error) { r, err := db.FindingNodes(ctx, f.taskA, b, 1); return len(r), err },
+		} {
+			id := map[string]int64{"facts": f.factA, "intents": f.intentA, "findings": f.findingNodeA}[name]
+			for before, want := range map[int64]int{0: 1, id + 1: 1, id: 0} {
+				if n, err := page(before); err != nil || n != want {
+					t.Errorf("%s before %d (node %d): %d rows, %v; want %d", name, before, id, n, err, want)
+				}
+			}
 		}
 	})
 
@@ -359,6 +374,12 @@ func TestIntegrationReadOnlyRoleAndQueries(t *testing.T) {
 		}
 		if acts, _ := db.ActivitySince(ctx, f.taskB, 0, 1); len(acts) != 1 || acts[0].ID != f.actB {
 			t.Errorf("activity B = %+v", acts)
+		}
+		if acts, err := db.ActivityBefore(ctx, f.taskA, 0, 0); err != nil || len(acts) != 2 || acts[0].ID != f.act2A || acts[1].ID != f.act1A {
+			t.Errorf("newest activity A = %+v, %v", acts, err)
+		}
+		if acts, _ := db.ActivityBefore(ctx, f.taskA, f.act2A, 0); len(acts) != 1 || acts[0].ID != f.act1A || acts[0].DetailBytes != len(f.detail1A) {
+			t.Errorf("activity before %d = %+v", f.act2A, acts)
 		}
 		n, err := db.Node(ctx, f.taskA, f.factA)
 		if err != nil || n.Kind != "fact" {

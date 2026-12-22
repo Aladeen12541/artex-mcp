@@ -276,8 +276,13 @@ func TestOrphanThenCancel(t *testing.T) {
 	sess, lease := h.claimFirst(t)
 	// ARTEX disconnects.
 	cancel()
-	// Within the orphan grace + janitor, the turn becomes cancelled; a wait reports it.
+	// Within the orphan grace + janitor, the turn becomes cancelled; a wait
+	// reports it. Until the disconnect is noticed it returns the turn itself.
 	wr, err := h.b.Wait(h.ctx, h.p, sess, lease, time.Second)
+	for i := 0; i < 100 && err == nil && wr.Repeat; i++ {
+		time.Sleep(5 * time.Millisecond)
+		wr, err = h.b.Wait(h.ctx, h.p, sess, lease, time.Second)
+	}
 	if err != nil {
 		t.Fatalf("wait: %v", err)
 	}

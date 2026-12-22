@@ -134,12 +134,15 @@ func (s *Server) artexTaskCreate(ctx context.Context, req *mcp.CallToolRequest, 
 		return fail(operateError(err))
 	}
 	taskID = int64(task.ID)
-	if err := s.deps.Access.GrantAuto(ctx, p.ID, taskID, []core.Grant{core.GrantSession, core.GrantReview, core.GrantOperator}, core.GrantSourceCreator); err != nil {
-		s.log.Warn("creator grant failed", "task", taskID, "err", err)
-	}
+	granted := s.deps.Access.GrantAuto(ctx, p.ID, taskID, []core.Grant{core.GrantSession, core.GrantReview, core.GrantOperator}, core.GrantSourceCreator)
 	s.record(ctx, p.ID, "artex_task_create", taskID, decAllow, outOK)
-	return s.textf("created task #%d %q (turbo %t, LLM chain %s). You now hold session, review and operator access. %s",
-		taskID, task.Name, turbo, chainText(chain), createdNext(in.Brain, chain))
+	created := fmt.Sprintf("created task #%d %q (turbo %t, LLM chain %s).", taskID, task.Name, turbo, chainText(chain))
+	if granted != nil {
+		s.log.Warn("creator grant failed", "task", taskID, "err", granted)
+		return s.textf("%s But artex-mcp could not store your access to it, so you cannot serve, read or operate it yet. The task exists and runs: do not create it again. Ask the operator to run `artex-mcp token grant --label %s --task %d session,review,operator`",
+			created, p.Label, taskID)
+	}
+	return s.textf("%s You now hold session, review and operator access. %s", created, createdNext(in.Brain, chain))
 }
 
 // taskChain settles the LLM profile chain of a new task: the profiles brain
@@ -405,8 +408,26 @@ type artexGoalIn struct {
 	Action    string `json:"action" jsonschema:"add|edit|waive|delete"`
 	Goal      *int64 `json:"goal,omitempty" jsonschema:"the goal id for edit, waive or delete"`
 	Text      string `json:"text,omitempty" jsonschema:"goal text for add/edit"`
-	VulnClass string `json:"vulnclass,omitempty"`
+	VulnClass string `json:"vulnclass,omitempty" jsonschema:"vulnerability class for add/edit; an edit without it keeps the goal's class"`
 	Reason    string `json:"reason,omitempty" jsonschema:"reason for waive"`
+}
+
+// goalClass is the vulnerability class an edit sends: the one asked for, or the
+// goal's current one, because ARTEX drops the class of an edit without one.
+func (s *Server) goalClass(ctx context.Context, in artexGoalIn, goal int64) (string, error) {
+	if strings.TrimSpace(in.VulnClass) != "" {
+		return in.VulnClass, nil
+	}
+	goals, err := s.deps.API.TaskGoals(ctx, in.Task)
+	if err != nil {
+		return "", err
+	}
+	for _, g := range goals {
+		if int64(g.ID) == goal {
+			return g.VulnClass, nil
+		}
+	}
+	return "", nil // ARTEX answers for a goal it does not have
 }
 
 func (s *Server) artexGoal(ctx context.Context, req *mcp.CallToolRequest, in artexGoalIn) (*mcp.CallToolResult, any, error) {
@@ -437,9 +458,14 @@ func (s *Server) artexGoal(ctx context.Context, req *mcp.CallToolRequest, in art
 			err = e
 			break
 		}
-		g, e2 := s.deps.API.EditGoal(ctx, in.Task, gid, in.Text, in.VulnClass)
+		class, e := s.goalClass(ctx, in, gid)
+		if e != nil {
+			err = e
+			break
+		}
+		g, e2 := s.deps.API.EditGoal(ctx, in.Task, gid, in.Text, class)
 		if e2 == nil {
-			msg = fmt.Sprintf("edited goal #%s", g.ID)
+			msg = fmt.Sprintf("edited goal #%s (vulnclass %s)", g.ID, orDash(class))
 		}
 		err = e2
 	case "waive", "delete":

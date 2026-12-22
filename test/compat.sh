@@ -5,7 +5,7 @@
 #   test/compat.sh              fetch ARTEX main and the Norma it builds with
 #                               into a temporary directory, then
 #                               1. the header check, in process, against them,
-#                               2. the Norma contract tests N1–N12 against that
+#                               2. the Norma contract tests N1–N13 against that
 #                                  Norma,
 #                               3. artex-mcp setup verify and E1 in artex-lab
 #                                  rebuilt on ARTEX main (E1 also makes the
@@ -127,19 +127,19 @@ headercheck() {
 	log "header check (a): $(grep -c -- '--- PASS' "$tmp/headercheck.log") tests and subtests pass"
 }
 
-# normatests NORMA: N1–N12 with artex-mcp's Norma replaced by NORMA.
+# normatests NORMA: N1–N13 with artex-mcp's Norma replaced by NORMA.
 normatests() {
 	local norma=$1 mod=$tmp/main out=$tmp/norma.log st=0 n
 	mkdir -p "$mod"
 	cp go.mod go.sum "$mod/"
 	"$GO" mod edit -replace "$NORMA=$norma" "$mod/go.mod"
-	log "Norma contract tests N1–N12 against Norma $norma"
-	GOFLAGS="-mod=mod -modfile=$mod/go.mod" "$GO" test -race -count=1 -run '^TestN([1-9]|1[0-2])_' -v ./test/norma/ >"$out" 2>&1 || st=$?
+	log "Norma contract tests N1–N13 against Norma $norma"
+	GOFLAGS="-mod=mod -modfile=$mod/go.mod" "$GO" test -race -count=1 -run '^TestN([1-9]|1[0-3])_' -v ./test/norma/ >"$out" 2>&1 || st=$?
 	grep -E '^(--- |ok|FAIL)' "$out" >&2 || true
 	n=$(grep -c '^--- PASS: TestN' "$out" || true)
-	if [ "$st" -ne 0 ] || [ "$n" -ne 12 ]; then
+	if [ "$st" -ne 0 ] || [ "$n" -ne 13 ]; then
 		tail -n 30 "$out" >&2
-		log "N1–N12: $n of 12 pass"
+		log "N1–N13: $n of 13 pass"
 		return 1
 	fi
 }

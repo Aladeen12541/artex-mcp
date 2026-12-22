@@ -520,6 +520,61 @@ func TestInvalidReloadDeniesAll(t *testing.T) {
 	}
 }
 
+// A reload that cannot read the automatic grants applies the tokens file, holds
+// no automatic grant meanwhile, and is tried again until the store answers.
+func TestReloadRetriesAutomaticGrants(t *testing.T) {
+	f := newFixture(t)
+	tok, gone := f.add("codex"), f.add("claude")
+	if err := f.admin.Grant("codex", "7", core.GrantReview); err != nil {
+		t.Fatal(err)
+	}
+	p, err := Open(context.Background(), f.path, f.store, Options{Logger: quiet, PollInterval: 5 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	c, _ := p.PrincipalByLabel("codex")
+	if err := p.GrantAuto(ctx, c.ID, 5, []core.Grant{core.GrantSession}, core.GrantSourceAddressed); err != nil {
+		t.Fatal(err)
+	}
+	go p.Run(ctx)
+	fail := func(err error) {
+		f.store.mu.Lock()
+		defer f.store.mu.Unlock()
+		f.store.failAll = err
+	}
+	until := func(what string, cond func() bool) {
+		t.Helper()
+		for deadline := time.Now().Add(5 * time.Second); !cond(); time.Sleep(time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("timed out waiting for %s", what)
+			}
+		}
+	}
+
+	fail(errors.New("database is locked"))
+	if err := f.admin.Revoke(ctx, "claude"); err != nil {
+		t.Fatal(err)
+	}
+	until("the failed load to show", func() bool { return p.Err() != nil })
+	if _, ok := p.Authenticate(gone); ok {
+		t.Error("a token revoked in the file still works")
+	}
+	if _, ok := p.Authenticate(tok); !ok || !p.Valid() || !p.Has(c.ID, 7, core.GrantReview) {
+		t.Error("the tokens file is valid: its principals and explicit grants should hold")
+	}
+	if p.Has(c.ID, 5, core.GrantSession) {
+		t.Error("an automatic grant that could not be read again still holds")
+	}
+
+	fail(nil) // the file does not change again
+	until("the automatic grants to come back", func() bool { return p.Has(c.ID, 5, core.GrantSession) })
+	if p.Err() != nil {
+		t.Errorf("Err after recovery = %v", p.Err())
+	}
+}
+
 func TestRunReloadsOnChangeAndSIGHUP(t *testing.T) {
 	// Keep SIGHUP from terminating the test binary before Run registers.
 	guard := make(chan os.Signal, 1)

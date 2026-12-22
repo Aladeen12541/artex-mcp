@@ -38,6 +38,8 @@ On success the result reads:
 created task #<id> "<name>" (turbo false, LLM chain #a → #b). You now hold session, review and operator access. <next step>
 ```
 
+If the result says instead that artex-mcp could not store your access, the task exists and runs, but you cannot serve, read or operate it. Do not create it again: give the human the `artex-mcp token grant` command the result names.
+
 ARTEX starts the goals role as soon as the task exists. If the task's turns come to you:
 
 1. Call `brain_next` shortly before you create the task.
@@ -96,7 +98,7 @@ Answer an `ask_operator` question only when the task's own instructions settle i
 ### `artex_goal(task, action, …)`
 
 - `add` takes `text` and an optional `vulnclass`.
-- `edit` takes `goal`, `text` and `vulnclass`.
+- `edit` takes `goal`, `text` and an optional `vulnclass`. Without `vulnclass` the goal keeps its class; the result names it: `edited goal #G (vulnclass IDOR)`.
 - `waive` and `delete` take `goal` and `reason`. They are refused unless the operator set `operate.allow_goal_waive_delete`, because a waived goal counts as settled without proof.
 
 ### `artex_finding(finding, action, task?)`
@@ -160,7 +162,7 @@ Other limits:
 
 Pending approvals show in three places:
 
-- `artex_task` lists them under `pending approvals: n` (`#id tool (agent x) — human decision only`);
+- `artex_task` counts them under `pending approvals: n` and lists the newest 100 (`#id tool (agent x) — human decision only`);
 - `artex_review` flags them;
 - a served turn shows `waiting_on: approval #<id>`.
 

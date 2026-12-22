@@ -52,6 +52,18 @@ func (s *Server) middlewareChain() http.Handler {
 	return h
 }
 
+func TestOneLineCutsBetweenCharacters(t *testing.T) {
+	s := "aé€😀" // 1, 2, 3 and 4 bytes
+	for limit, want := range map[int]string{0: "…", 1: "a…", 2: "a…", 3: "aé…", 5: "aé…", 6: "aé€…", 9: "aé€…", 10: s} {
+		if got := oneLine(s, limit); got != want {
+			t.Errorf("oneLine(%d) = %q, want %q", limit, got, want)
+		}
+	}
+	if got := oneLine("a\nb\rc", 10); got != "a b c" {
+		t.Errorf("line breaks: %q", got)
+	}
+}
+
 func TestMiddleware(t *testing.T) {
 	cfg := config.Default()
 	cfg.MCP.AllowedOrigins = []string{"https://ok.example"}

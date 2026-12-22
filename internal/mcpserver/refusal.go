@@ -96,11 +96,16 @@ type refusalRecorder interface {
 
 func (s *Server) recordRefusal(ctx context.Context, pid, op, outcome, path string) {
 	a := core.ActionRecord{TS: s.now().UTC(), PrincipalID: pid, Operation: op, Decision: decDeny, Outcome: outcome}
+	ctx = context.WithoutCancel(ctx) // as in record
+	var err error
 	switch rec := s.deps.Recorder.(type) {
 	case refusalRecorder:
-		_ = rec.RecordRefusal(ctx, a, path)
+		err = rec.RecordRefusal(ctx, a, path)
 	case core.Recorder:
-		_ = rec.RecordAction(ctx, a)
+		err = rec.RecordAction(ctx, a)
+	}
+	if err != nil {
+		s.log.Warn("the audit record of a refused call was not written", "op", op, "principal", pid, "err", err)
 	}
 }
 

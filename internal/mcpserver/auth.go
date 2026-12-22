@@ -49,12 +49,14 @@ func (s *Server) principal(req *mcp.CallToolRequest) (core.Principal, error) {
 	return p, nil
 }
 
-// record writes one authorization decision. It never carries free text.
+// record writes one authorization decision. It never carries free text. The
+// decision stands whether or not the client is still there, so the write does
+// not end with the request.
 func (s *Server) record(ctx context.Context, pid, op string, task int64, decision, outcome string) {
 	if s.deps.Recorder == nil {
 		return
 	}
-	_ = s.deps.Recorder.RecordAction(ctx, core.ActionRecord{
+	err := s.deps.Recorder.RecordAction(context.WithoutCancel(ctx), core.ActionRecord{
 		TS:          s.now().UTC(),
 		PrincipalID: pid,
 		Operation:   op,
@@ -62,6 +64,9 @@ func (s *Server) record(ctx context.Context, pid, op string, task int64, decisio
 		Decision:    decision,
 		Outcome:     outcome,
 	})
+	if err != nil {
+		s.log.Warn("the audit record of a tool call was not written", "op", op, "principal", pid, "task", task, "err", err)
+	}
 }
 
 // require checks that p holds grant g on task; on failure it records the deny

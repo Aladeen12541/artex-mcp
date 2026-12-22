@@ -218,7 +218,7 @@ lab/artex-lab.sh mcp-up
 make e2e                               # E1–E9, lease expiry, hygiene, hardening, rollback
 make e2e E2E_RUN=TestE4                # one test
 make headercheck                       # Phase 0 header check: in process, then live (E1)
-make compat                            # ARTEX main and its Norma: header check, N1–N12, E1
+make compat                            # ARTEX main and its Norma: header check, N1–N13, E1
 ```
 
 `make compat` fetches ARTEX main and its Norma into a temporary directory

@@ -53,7 +53,7 @@ func TestQueriesFilterByTask(t *testing.T) {
 	if checked < 13 {
 		t.Errorf("only %d view reads checked", checked)
 	}
-	if len(perTaskQueries) != 9 {
+	if len(perTaskQueries) != 10 {
 		t.Errorf("perTaskQueries has %d entries; add new queries to it", len(perTaskQueries))
 	}
 }
