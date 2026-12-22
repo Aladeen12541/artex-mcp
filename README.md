@@ -1641,7 +1641,7 @@ model name contains "deepseek", and "Upstream (via MCP)" otherwise.
 
 ## License
 
-No license file yet; private repository.
+[MIT](LICENSE). ARTEX is a separate program with its own license, AGPL-3.0.
 
 <p align="center">
 <picture>
