@@ -1,5 +1,5 @@
 // Package auth implements core.Access: MCP principals and their per-task
-// grants (implementation plan §6.12).
+// grants.
 //
 // Principals and their explicit grants live in the tokens file (YAML, mode
 // 0600), which holds only SHA-256 digests of the bearer tokens. Automatic
@@ -349,7 +349,7 @@ func (p *Policy) Tasks(principalID string, g core.Grant) (all bool, taskIDs []in
 
 // GrantAuto persists automatic grants, then applies them. It is idempotent:
 // grants the principal already holds automatically are not written again.
-// A source confers only what plan §6.12 allows: addressed → session, review;
+// A source confers only these grants: addressed → session, review;
 // creator → review, operator, session. Transcript is never automatic.
 func (p *Policy) GrantAuto(ctx context.Context, principalID string, taskID int64, grants []core.Grant, source string) error {
 	allowed, ok := autoAllowed[source]

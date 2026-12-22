@@ -480,7 +480,7 @@ func (b *Broker) Wait(ctx context.Context, p core.Principal, sessionID, leaseID 
 }
 
 // awaitNext waits for the next turn to appear for s, re-checking access after
-// every wait (plan §6.12). The lease cannot expire while it waits, and every
+// every wait. The lease cannot expire while it waits, and every
 // return renews it; a lease released or replaced meanwhile ends the wait.
 func (b *Broker) awaitNext(ctx context.Context, p core.Principal, s *sessionState, leaseID string, wait time.Duration) (WaitResult, error) {
 	b.mu.Lock()

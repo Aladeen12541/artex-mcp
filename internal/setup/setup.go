@@ -1,5 +1,4 @@
-// Package setup provisions what artex-mcp needs in ARTEX and removes it again
-// (implementation plan §6.13):
+// Package setup provisions what artex-mcp needs in ARTEX and removes it again:
 //
 //  1. an env file with generated secrets for the deployment: the service
 //     user's password, the model-port key and the read-only DSN;

@@ -122,7 +122,7 @@ type PromptTokensDetails struct {
 }
 
 // EstimateTokens approximates a token count as ceil(bytes / 3.5) = ceil(2n/7),
-// the estimator plan §6.7 specifies for agent turns.
+// the estimator used for agent turns.
 func EstimateTokens(bytes int) int {
 	if bytes <= 0 {
 		return 0

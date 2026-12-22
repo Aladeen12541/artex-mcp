@@ -1,6 +1,6 @@
 // Package artexapi is artex-mcp's ARTEX REST client. The base URL is pinned,
 // redirects are refused and every call must match a compiled allowlist of
-// methods, path patterns and query parameters (plan §6.9, BUILD-SPEC §2);
+// methods, path patterns and query parameters;
 // anything else fails in-process before a request is made. The client logs
 // in with the service user, logs in again once on a 401, honours a short 429
 // Retry-After, refreshes its session before it expires and logs out on Close.

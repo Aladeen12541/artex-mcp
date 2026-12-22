@@ -108,9 +108,9 @@ var (
 	pagingQ = map[string]param{"page": opt(nonNegInt), "size": opt(posInt)}
 )
 
-// runtimeRoutes is the compiled allowlist of the server (plan §6.9,
-// BUILD-SPEC §2). Every per-task read names its task explicitly: an empty
-// or "active" task parameter would mean ARTEX's global active task.
+// runtimeRoutes is the compiled allowlist of the server. Every per-task
+// read names its task explicitly: an empty or "active" task parameter would
+// mean ARTEX's global active task.
 var runtimeRoutes = compile([]route{
 	// Tasks.
 	{method: "GET", pattern: "/api/tasks", query: map[string]param{"company": opt(posInt)}},
@@ -182,7 +182,7 @@ var authRoutes = compile([]route{
 	{method: "GET", pattern: "/api/me"},
 })
 
-// setupRoutes are the setup-only calls (plan §6.13), never available to the server.
+// setupRoutes are the setup-only calls, never available to the server.
 var setupRoutes = compile([]route{
 	{method: "GET", pattern: "/api/llm/profiles"},
 	{method: "POST", pattern: "/api/llm/profiles", body: true},

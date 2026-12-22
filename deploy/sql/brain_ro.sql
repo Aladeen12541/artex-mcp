@@ -1,4 +1,4 @@
--- artex-mcp read-only access to the ARTEX database (implementation plan §6.8, §6.13).
+-- artex-mcp read-only access to the ARTEX database.
 --
 -- Creates (or updates) the login role artex_brain_ro and the schema brain_ro
 -- with curated views over ARTEX's tables. The role can read these views and

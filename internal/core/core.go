@@ -41,7 +41,7 @@ const (
 	AbsentFail     = "fail"
 )
 
-// Grant is a per-task permission (implementation plan §6.12).
+// Grant is a per-task permission.
 type Grant string
 
 const (
@@ -51,7 +51,7 @@ const (
 	GrantOperator   Grant = "operator"
 )
 
-// Automatic grant sources (implementation plan §6.12, "How an agent gets access to a task").
+// Automatic grant sources: how an agent gets access to a task.
 const (
 	GrantSourceAddressed = "addressed" // a turn arrived with model agent:<label>, or a brain_route override named the agent
 	GrantSourceCreator   = "creator"   // the agent created the task with artex_task_create
@@ -119,7 +119,7 @@ const (
 )
 
 // TurnRecord is the metadata persisted per model-port turn.
-// It never carries message bodies, arguments, hashes or error text (plan §6.8).
+// It never carries message bodies, arguments, hashes or error text.
 type TurnRecord struct {
 	TaskID           int64 // 0 when the request is not task-bound
 	SessionID        string

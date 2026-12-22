@@ -1,13 +1,9 @@
-# Keep the build context to sources: no VCS data, no lab secrets, no local
+# Keep the build context to sources: no VCS data, no secrets, no local
 # state or build output.
 .git
 .github
 **/.env
 **/.env.*
-# lab/ holds the lab controller and secrets; only the lab target's sources
-# are built into an image.
-lab/*
-!lab/target/
 bin/
 /artex-mcp
 *.db

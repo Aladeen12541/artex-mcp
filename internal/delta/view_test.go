@@ -22,7 +22,7 @@ func bigConversation(t *testing.T, rounds, histResult int, pending []string) *oa
 
 func conversation(t *testing.T, sysLines, rounds, histResult int, pending []string) *oai.Request {
 	t.Helper()
-	msgs := []oai.Message{sys(strings.Repeat("You are the worker. Follow the doctrine.\n", sysLines)), user("enumerate the target")}
+	msgs := []oai.Message{sys(strings.Repeat("You are the worker. Follow the rules.\n", sysLines)), user("enumerate the target")}
 	for i := 0; i < rounds; i++ {
 		id := fmt.Sprintf("call_h%03d", i)
 		msgs = append(msgs, asst("", call(id, "Bash", `{"cmd":"step `+strconv.Itoa(i)+`"}`)),

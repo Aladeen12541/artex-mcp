@@ -1,17 +1,13 @@
 package fakeagent
 
-import (
-	"testing"
-
-	"artex-mcp/test/labscript"
-)
+import "testing"
 
 // The texts below follow internal/mcpserver/brain.go's renderings.
 
 func TestParseNext(t *testing.T) {
 	text := "2 claimable session(s):\n" +
 		"  exp12-worker-i34 · worker · task 7 · intent 34 · waiting 3s · route agent:claude-code\n" +
-		"      Serves goal #5: fetch http://10.231.0.10:8080/\n" +
+		"      Serves goal #5: fetch http://10.0.0.10:8080/\n" +
 		"  exp12-planner · planner · task 7 · waiting 0s · route agent\n" +
 		"NEXT: brain_claim(session) to take a lease and read the turn"
 	got := ParseNext(text)
@@ -59,15 +55,5 @@ func TestParseOutcome(t *testing.T) {
 		if o.Kind != c.kind || o.Approval != c.approval {
 			t.Errorf("%q: got %s #%d, want %s #%d", c.r.Text, o.Kind, o.Approval, c.kind, c.approval)
 		}
-	}
-}
-
-func TestCalls(t *testing.T) {
-	calls, err := Calls(labscript.Action{Calls: []labscript.Call{{Name: "Bash", Arguments: `{"command":"curl -sS x"}`}}})
-	if err != nil || len(calls) != 1 || calls[0].Name != "Bash" || calls[0].Arguments["command"] != "curl -sS x" {
-		t.Fatalf("calls %+v err %v", calls, err)
-	}
-	if _, err := Calls(labscript.Action{Calls: []labscript.Call{{Name: "x", Arguments: "not json"}}}); err == nil {
-		t.Fatal("bad arguments accepted")
 	}
 }

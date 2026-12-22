@@ -32,7 +32,7 @@ Limits of these checks:
   - `(partial: cap reached; rows after #<id> not read)` means the task has more than 20,000 rows. The two checks then cover its start only; read later rows with `artex_activity`.
 - `intent` and `session` arguments only add a pointer to `artex_activity`. Every check is task-level.
 
-## The full checklist (doctrine §19.2) and how to check each item
+## The full checklist and how to check each item
 
 | Item | Calls |
 |---|---|

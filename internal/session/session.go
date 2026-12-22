@@ -1,6 +1,6 @@
 // Package session parses the X-Artex-Session header ARTEX sends with every
 // model-port request into a structured identity. The formats are fixed by
-// ARTEX (BUILD-SPEC §2); an unrecognised value parses to RoleUnknown so the
+// ARTEX; an unrecognised value parses to RoleUnknown so the
 // model port can refuse it on an agent route.
 package session
 

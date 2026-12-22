@@ -16,8 +16,8 @@ import (
 	"artex-mcp/internal/core"
 )
 
-// registerOperate registers the operate tools (plan §7.3). Their gates
-// (plan §6.10) and the §6.12 authorization are enforced per call.
+// registerOperate registers the operate tools. Their gates
+// and the authorization are enforced per call.
 func (s *Server) registerOperate(srv *mcp.Server) {
 	addTool(s, srv, &mcp.Tool{Name: "artex_task_create", Description: descArtexTaskCreate, InputSchema: artexTaskCreateSchema}, s.artexTaskCreate)
 	addTool(s, srv, &mcp.Tool{Name: "artex_control", Description: descArtexControl}, s.artexControl)
@@ -91,7 +91,7 @@ func (s *Server) artexTaskCreate(ctx context.Context, req *mcp.CallToolRequest, 
 		s.record(ctx, p.ID, "artex_task_create", 0, decDeny, outDenied)
 		return fail(errors.New("access denied: you do not have the create-tasks permission (set it with `artex-mcp token grant --create-tasks`)"))
 	}
-	// Turbo gate (plan §6.10).
+	// Turbo gate.
 	turbo := false
 	if in.Turbo {
 		if !s.cfg.Operate.AllowTurbo {
@@ -101,7 +101,7 @@ func (s *Server) artexTaskCreate(ctx context.Context, req *mcp.CallToolRequest, 
 		turbo = true
 	}
 	// The LLM chain: brain resolves to profile ids; explicit llm_profile_ids
-	// keep the profile rule (plan §6.12). Both are settled before any side effect.
+	// keep the profile rule. Both are settled before any side effect.
 	chain, outcome, err := s.taskChain(ctx, p, in)
 	if err != nil {
 		s.record(ctx, p.ID, "artex_task_create", 0, decDeny, outcome)
@@ -154,7 +154,7 @@ func (s *Server) taskChain(ctx context.Context, p core.Principal, in artexTaskCr
 		return nil, outInvalid, errors.New("brain and llm_profile_ids are mutually exclusive: pass one of them, not both")
 	}
 	if in.Brain == "" {
-		// Profile rule (plan §6.12): only the caller's own agent profile or non-agent profiles.
+		// Profile rule: only the caller's own agent profile or non-agent profiles.
 		if err := s.checkProfiles(ctx, p, in.LLMProfileIDs); err != nil {
 			return nil, outDenied, err
 		}
@@ -269,7 +269,7 @@ func createdNext(brain string, chain []int64) string {
 }
 
 // checkProfiles enforces that every assigned profile is the caller's own agent
-// profile or a non-agent profile (plan §6.12). It fails closed when the profile
+// profile or a non-agent profile. It fails closed when the profile
 // lookup is unavailable.
 func (s *Server) checkProfiles(ctx context.Context, p core.Principal, ids []int64) error {
 	if len(ids) == 0 {

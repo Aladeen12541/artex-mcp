@@ -1,9 +1,8 @@
 // Package mcpserver is artex-mcp's MCP surface: the stateless streamable-HTTP
-// endpoint at POST /mcp, the status endpoints on the same port, and the plan
-// §7 tools and §19.3 prompts. Authorization (plan §6.12) runs on every call —
-// the task is resolved server-side, the grant is checked before any side
+// endpoint at POST /mcp, the status endpoints on the same port, and the
+// tools and prompts. Authorization runs on every call — the task is resolved server-side, the grant is checked before any side
 // effect and again after a wait, and each decision is recorded through
-// core.Recorder with enumerated outcome codes only (plan §6.8).
+// core.Recorder with enumerated outcome codes only.
 //
 // The HTTP chain answers a missing or malformed bearer with 400 and a foreign
 // Origin with 403 (never 401, which Claude Code treats as OAuth); the verifier
@@ -32,7 +31,7 @@ import (
 )
 
 // ProfileModeler returns the model string of each ARTEX LLM profile, so
-// artex_task_create can enforce the profile rule (plan §6.12). internal/artexapi
+// artex_task_create can enforce the profile rule. internal/artexapi
 // provides it (C2's ProfileModels helper); when it is unavailable, assigning a
 // profile at creation is refused.
 type ProfileModeler interface {
@@ -119,7 +118,7 @@ func New(deps Deps, opts Options) (*Server, error) {
 	return s, nil
 }
 
-// maxWait is the cap applied to every wait_s, from config (plan §7, ≤40s).
+// maxWait is the cap applied to every wait_s, from config (≤40s).
 func (s *Server) maxWait() time.Duration {
 	if d := s.cfg.Brain.MaxWait.D(); d > 0 {
 		return d
@@ -157,7 +156,7 @@ func (s *Server) Handler() http.Handler {
 }
 
 // verifyToken maps a bearer token to its principal. An unknown token is wrapped
-// in auth.ErrOAuth so the SDK answers 400, never 401 (plan §6.12).
+// in auth.ErrOAuth so the SDK answers 400, never 401.
 func (s *Server) verifyToken(ctx context.Context, token string, _ *http.Request) (*auth.TokenInfo, error) {
 	p, ok := s.deps.Access.Authenticate(token)
 	if !ok {
@@ -167,7 +166,7 @@ func (s *Server) verifyToken(ctx context.Context, token string, _ *http.Request)
 }
 
 // originGuard answers 403 for any Origin header outside the allowlist. A
-// request without an Origin header is not affected (plan decision 1).
+// request without an Origin header is not affected.
 func (s *Server) originGuard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if o := r.Header.Get("Origin"); o != "" && !s.cfg.MCP.AllowsOrigin(o) {

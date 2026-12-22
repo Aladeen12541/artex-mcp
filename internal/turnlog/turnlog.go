@@ -1,4 +1,4 @@
-// Package turnlog is artex-mcp's own SQLite store (implementation plan §6.8):
+// Package turnlog is artex-mcp's own SQLite store:
 // turn and action audit metadata with UTC retention, route overrides and
 // automatic grants. It implements core.Recorder, core.RouteStore and
 // auth.GrantStore.

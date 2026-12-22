@@ -8,8 +8,7 @@ import (
 	"artex-mcp/internal/core"
 )
 
-// AutoGrant is one persisted automatic grant (plan §6.12, "How an agent gets
-// access to a task").
+// AutoGrant is one persisted automatic grant.
 type AutoGrant struct {
 	PrincipalID string
 	TaskID      int64
@@ -50,7 +49,7 @@ var allGrants = []core.Grant{core.GrantReview, core.GrantTranscript, core.GrantS
 
 // autoAllowed bounds what each automatic source may confer: an addressed
 // turn never confers operator or transcript access, and transcript access is
-// only ever granted explicitly (plan §6.12).
+// only ever granted explicitly.
 var autoAllowed = map[string]grantSet{
 	core.GrantSourceAddressed: grantBits[core.GrantSession] | grantBits[core.GrantReview],
 	core.GrantSourceCreator:   grantBits[core.GrantReview] | grantBits[core.GrantOperator] | grantBits[core.GrantSession],

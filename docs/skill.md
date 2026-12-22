@@ -7,7 +7,7 @@ artex-mcp ships an agent skill, `skills/artex`, that teaches an agent two jobs: 
 | `SKILL.md` | Tool names per client, the 23 tools, access grants, the operate / serve / review loops, the rules, the limits |
 | `references/serving.md` | Turns, views, replies, deltas, leases, release, routes, what each ARTEX role receives and should answer, serving in parallel |
 | `references/operate.md` | `artex_task_create` (with `brain`), steering, `artex_events`, the gates a human controls |
-| `references/review.md` | `artex_review`, the doctrine §19.2 checklist mapped to calls, checking goal proofs and findings, comparing an upstream run with an agent run |
+| `references/review.md` | `artex_review`, the review checklist mapped to calls, checking goal proofs and findings, comparing an upstream run with an agent run |
 | `references/troubleshooting.md` | The error strings artex-mcp returns, and what to do about each |
 
 The skill assumes the MCP server is registered under the name `artex`, as `docs/clients/*.md` do. Under another name, the tool prefix changes (see the table in `SKILL.md`).
@@ -75,77 +75,3 @@ The skill uses the strictest subset of the three formats:
 - the tool lists in `SKILL.md` equal the default registered set;
 - every relative link resolves inside the skill;
 - the embedded files equal `skills/artex`.
-
-## Verified facts per client
-
-"Live" means a command was run with temporary `HOME`, `CLAUDE_CONFIG_DIR`, `CODEX_HOME` and `HERMES_HOME`, with no model calls. "Source" means the client's own code. "Docs" means published documentation, read 2026-12-21.
-
-**Agent Skills specification** (docs, https://agentskills.io/specification):
-
-- `name` is required: 1-64 characters, lowercase `a-z`, `0-9` and `-`, not starting or ending with a hyphen, no `--`, and equal to the parent directory.
-- `description` is required: 1-1024 characters.
-- Optional fields are `license`, `compatibility` (at most 500 characters), `metadata` and `allowed-tools`.
-- Keep `SKILL.md` under 500 lines (under 5000 tokens is recommended) and file references one level deep.
-
-**Claude Code 2.1.353:**
-
-- Personal skills live in `~/.claude/skills/<name>/SKILL.md`. Project skills live in `.claude/skills/`, which Claude Code reads in the start directory and each parent up to the repository root. Plugin skills live in `<plugin>/skills/<name>/SKILL.md`. Every frontmatter field is optional, and a description is cut at 1,536 characters in the listing. Claude Code picks up skill changes during a session; `/reload-skills` reloads them. (Docs: https://code.claude.com/docs/en/skills)
-- `CLAUDE_CONFIG_DIR` moves the skills directory, although the docs (https://code.claude.com/docs/en/env-vars) name only settings, history and plugins. Live check: probe skills-dir plugins in `$CLAUDE_CONFIG_DIR/skills` and in `$HOME/.claude/skills`. `claude plugin list --json` listed only the first while the variable was set, and the second once it was unset.
-- `claude plugin validate DIR` parses the frontmatter of skills under `DIR/skills`. It reports nothing for the installed `artex`, and `YAML frontmatter failed to parse` for a broken control copy (live). Claude Code has no command that lists plain skills without a model call, so discovery of the installed skill itself was not observed.
-- Plugin layout: `.claude-plugin/plugin.json`, where `name` is the only required key; `.mcp.json` at the plugin root; and `${VAR}` expansion in an http server's `url` and `headers`. (Docs: https://code.claude.com/docs/en/plugins-reference)
-- Tools of a plugin's MCP server are named `mcp__plugin_<plugin>_<server>__<tool>`; other servers' tools are `mcp__<server>__<tool>`. (Docs: https://code.claude.com/docs/en/mcp)
-- The exported plugin, live:
-  - `claude plugin validate` passes. It lists server `artex` (http, 127.0.0.1:8795) and skill `artex:artex`. The only notes are directory-listing ones: no README, license, icon or privacy URL.
-  - `claude --plugin-dir DIR plugin list` shows `artex@inline`.
-  - `plugin details` shows Skills (1) `artex` and MCP servers (1) `artex`, with about 90 always-on tokens.
-  - `claude --plugin-dir DIR mcp list`, pointed at a local probe, sent `Authorization: Bearer <value of ARTEX_MCP_TOKEN>`. With the variable unset, it sent `${ARTEX_MCP_TOKEN}` literally.
-
-**Codex (codex-cli 0.179.0):**
-
-- The docs list user skills in `$HOME/.agents/skills`. Repository skills live in `.agents/skills` in each directory from the working directory up to the repository root. `name` and `description` are required. Codex detects new skills automatically; restart it if one does not appear. (Docs: https://learn.chatgpt.com/docs/build-skills, which `developers.openai.com/codex/skills` redirects to)
-- `$CODEX_HOME/skills` is also a user location. The docs do not mention it, but the app-server `skills/list` returned it with scope `user`, and Codex's bundled skill-installer installs there (live). artex-mcp uses it so that `CODEX_HOME` is respected.
-- The skill-creator's `quick_validate.py` (bundled in `$CODEX_HOME/skills/.system`) allows only `name`, `description`, `license`, `allowed-tools` and `metadata`, with a description of at most 1024 characters and no `<` or `>`. On the installed skill it printed `Skill is valid!` (live).
-- `skills/list` returned `artex` in two places (live):
-  - scope `user` at `$CODEX_HOME/skills/artex`, with the full description parsed;
-  - scope `repo` at `<repo>/.agents/skills/artex`, when run from a subdirectory of the repository.
-- MCP tools are named `mcp__<server>__<tool>` (source: strings in the Codex binary).
-
-**Hermes (CLI v1.0.8, source in `~/.hermes/hermes-agent`):**
-
-- User skills live in `get_hermes_home()/skills`, which is `$HERMES_HOME`, else `~/.hermes` plus `HERMES_DATA_DIR_SUFFIX`, with `~` and `$VAR` expanded. (Source: `hermes_constants.py`)
-- Project skills come from `<git root>/.hermes/skills` and `<git root>/.agents/skills`, and only for a root that `hermes skills trust` added (`agent/skill_utils.py` `PROJECT_SKILLS_SUBDIRS`, `find_project_root`). The home directory never counts as a project. The same skill in both project directories is reported as ambiguous, so artex-mcp uses only `.agents/skills`.
-- Listing truncates names to 64 characters (`tools/skills_tool.py`) and descriptions to 1024 (`tools/skills_tool_plugin.py`). The system-prompt index shows 60 characters by default (`agent/skill_utils.py` `SKILL_PROMPT_DESC_LIMIT`).
-- `_INJECTION_PATTERNS` in `tools/skills_tool_plugin.py` lists the phrases that trigger a warning.
-- Linked files come from `references/`, `templates/`, `assets/` and `scripts/`.
-- MCP tools are named `mcp__<server>__<tool>` (`tools/mcp/schema.py` `mcp_prefixed_tool_name`).
-- Live checks:
-  - `hermes skills list --source local` showed `artex` (local, enabled).
-  - For the project install, `hermes skills list` showed nothing before `hermes skills trust <repo>`, and showed `artex` (source `project`, enabled) after it.
-  - `skill_view("artex")`, called directly, returned the skill and its four linked reference files. `skill_view("artex", file_path="references/serving.md")` returned that file.
-  - `tools/skills_guard.scan_skill` gave verdict `safe` with 0 findings, even as a `community` source.
-
-**artex-mcp** (live, 2026-12-21, temporary homes):
-
-- `skill install --client all` at user scope created 5 files per client with modes 0644 and 0755. A second run reported `unchanged`.
-- An edited file made `install` exit 1 and write nothing. `uninstall` kept the edited file and exited 1. `install --force` restored it.
-- Project scope in a scratch git repository wrote `.claude/skills/artex` and a shared `.agents/skills/artex`. Uninstalling `codex` kept the files for `hermes`, and `--client all` removed them.
-
-## Used in real sessions (2026-12-21)
-
-The plan §9.4 check asked each client, in a real model session, to load the skill and follow it. Each guide in `docs/clients/` has the details.
-
-- **Claude Code 2.1.354** loaded the skill with its `Skill` tool from a project's `.claude/skills/artex`. It read `references/operate.md` and `references/serving.md` with `Read`.
-- **Codex 0.179.0** found the skill in the repository's `.agents/skills/artex`. It read it with `cat` in its read-only sandbox.
-- **Hermes v1.0.8** loaded the skill and its reference files with `skill_view`, in a chat served by the gateway. They came from a temporary profile's `skills/`, which is the user-scope location (`$HERMES_HOME/skills`) for that profile.
-
-In each session, the model followed the skill to the end:
-
-1. created a task with `brain: "self"`;
-2. routed the other roles to the upstream;
-3. claimed the goals session and served two turns;
-4. released the session to the upstream.
-
-## Not verified
-
-- Claude Code discovery of a plain (non-plugin) skill under `CLAUDE_CONFIG_DIR`: inferred from the skills-dir plugin probe, which reads the same directory. The real session used a project skill.
-- A real session that uses the Claude Code user-scope install (`~/.claude/skills`), the Claude Code plugin export, or the Codex user-scope install (`$CODEX_HOME/skills`). The sessions above used project copies for those clients.

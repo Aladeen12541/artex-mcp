@@ -1,5 +1,5 @@
 // Package validate checks an agent's brain_reply tool calls against the tools
-// ARTEX offered in that same request (plan §6.5): the name must be offered, the
+// ARTEX offered in that same request: the name must be offered, the
 // arguments must be a JSON object, and the arguments must satisfy the tool's
 // JSON-schema parameters. Schemas are compiled once per schema hash and cached.
 // force skips only the schema check.

@@ -79,7 +79,7 @@ The messages below are the ones artex-mcp actually returns. `%d`-style placehold
 
 If artex-mcp is killed or crashes while you hold a turn, your calls fail to connect. A restart forgets every session and lease, so reconnect and go back to `brain_next`; the old session ids answer `unknown session`.
 
-ARTEX does not switch the task to its next profile at once. It switches only after 3 consecutive failed calls on the same profile, and its planner waits 30 s, then 5 minutes, between failed rounds. Each failed call also spends about 12 s on ARTEX's own retries. So a task whose planner turn was cut off goes on with the next profile about 6 minutes after the kill (6m7s in the lab test). These delays are set inside ARTEX (its planning retry delays and its failover threshold of 3 calls), not by artex-mcp, and artex-mcp has no setting for them.
+ARTEX does not switch the task to its next profile at once. It switches only after 3 consecutive failed calls on the same profile, and its planner waits 30 s, then 5 minutes, between failed rounds. Each failed call also spends about 12 s on ARTEX's own retries. So a task whose planner turn was cut off goes on with the next profile about 6 minutes after the kill. These delays are set inside ARTEX (its planning retry delays and its failover threshold of 3 calls), not by artex-mcp, and artex-mcp has no setting for them.
 
 Only a profile that does not go through artex-mcp helps here, such as a direct provider profile second in the task's chain. The `upstream` profile that setup creates is served by artex-mcp too, so it fails the same way.
 

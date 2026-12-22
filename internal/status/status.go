@@ -1,6 +1,6 @@
 // Package status renders the operator status page served on the MCP port at
 // GET /status (HTML) and GET /status.json, token-protected and filtered to the
-// caller's tasks (implementation plan §6.8, Part C decision 1). It renders a
+// caller's tasks. It renders a
 // plain View that internal/mcpserver assembles from the broker and the turn
 // log, so this package depends on neither.
 package status

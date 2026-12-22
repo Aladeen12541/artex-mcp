@@ -15,9 +15,9 @@ import (
 	"artex-mcp/internal/core"
 )
 
-// registerObserve registers the read-only tools (plan §7.2). artex_sql is
+// registerObserve registers the read-only tools. artex_sql is
 // registered only when review.sql_enabled; artex_transcript only when a
-// transcripts directory is configured (plan decision 2, §6.9).
+// transcripts directory is configured.
 func (s *Server) registerObserve(srv *mcp.Server) {
 	addTool(s, srv, &mcp.Tool{Name: "artex_tasks", Description: descArtexTasks, Annotations: readOnly()}, s.artexTasks)
 	addTool(s, srv, &mcp.Tool{Name: "artex_task", Description: descArtexTask, Annotations: readOnly()}, s.artexTask)
@@ -655,7 +655,7 @@ func (s *Server) artexSQL(ctx context.Context, req *mcp.CallToolRequest, in arte
 		return fail(err)
 	}
 	// The shared read-only role spans every task, so arbitrary SQL cannot
-	// enforce the caller's per-task grants (plan §6.9). It stays unavailable
+	// enforce the caller's per-task grants. It stays unavailable
 	// until database-level task isolation and negative tests prove equivalence.
 	s.record(ctx, p.ID, "artex_sql", 0, decDeny, outUnavailable)
 	return fail(errors.New("artex_sql is disabled: the shared read-only role cannot enforce per-task isolation. Use artex_graph, artex_node and artex_activity, which filter by task"))
@@ -686,7 +686,7 @@ func (s *Server) artexTranscript(ctx context.Context, req *mcp.CallToolRequest, 
 		s.record(ctx, p.ID, "artex_transcript", task, decDeny, outDenied)
 		return fail(grantError(core.GrantTranscript, task))
 	}
-	// ARTEX keeps transcripts owner-only (plan §6.9); there is no approved
+	// ARTEX keeps transcripts owner-only; there is no approved
 	// read-only source today, so the tool reports unavailable rather than
 	// widening ARTEX's directory permissions. Review uses artex_activity.
 	s.record(ctx, p.ID, "artex_transcript", task, decAllow, outUnavailable)
@@ -697,7 +697,7 @@ func (s *Server) artexTranscript(ctx context.Context, req *mcp.CallToolRequest, 
 
 // resolveFindingTask establishes a finding's task server-side: it trusts a hint
 // only after ARTEX confirms the finding belongs to it, otherwise it searches
-// the principal's granted tasks (plan §6.12: deny when ownership is unknown).
+// the principal's granted tasks (deny when ownership is unknown).
 func (s *Server) resolveFindingTask(ctx context.Context, p core.Principal, g core.Grant, findingID, hint int64) (int64, error) {
 	if hint > 0 {
 		if !s.deps.Access.Has(p.ID, hint, g) {

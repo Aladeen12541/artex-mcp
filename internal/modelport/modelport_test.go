@@ -256,7 +256,7 @@ func TestPassthroughRecordsUsage(t *testing.T) {
 
 // An agent model needs a task: conv-…, a missing or an unrecognised session
 // header is refused with 503 agent_unavailable and never reaches the upstream
-// or grants anything (plan §6.2, BUILD-SPEC §6.2).
+// or grants anything.
 func TestAgentModelWithoutTaskSession503(t *testing.T) {
 	for _, sess := range []string{"conv-7", "", "garbage", "exp12-unknownrole", "expX-goals", "exp0-planner"} {
 		for _, model := range []string{"agent", "agent:claude-code", "agent:ghost"} {
@@ -406,7 +406,7 @@ func TestReleasedSessionStaysUpstream(t *testing.T) {
 	}
 }
 
-// Regression (found by the e2e suite's hybrid test): a turn routed upstream
+// Regression: a turn routed upstream
 // was recorded with task 0 even when its task was known, so per-task turn
 // logs and status counts missed every upstream turn. Each upstream path now
 // records the task: a role configured upstream, the upstream profile model,

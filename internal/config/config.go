@@ -1,5 +1,4 @@
-// Package config loads artex-mcp's YAML configuration (implementation plan
-// §5), applies defaults, validates the result and resolves the credentials
+// Package config loads artex-mcp's YAML configuration, applies defaults, validates the result and resolves the credentials
 // named by the *_env fields from the environment. Credentials are held as
 // Secret values, which never print.
 package config
@@ -79,7 +78,7 @@ type ModelPort struct {
 	APIKey Secret `yaml:"-"` // from APIKeyEnv: the key ARTEX's profiles send
 }
 
-// Routing holds the default routing policy (BUILD-SPEC §6.1).
+// Routing holds the default routing policy.
 type Routing struct {
 	AttachWindow  Duration             `yaml:"attach_window"`
 	AttachTimeout Duration             `yaml:"attach_timeout"`
@@ -104,7 +103,7 @@ type Brain struct {
 	OrphanGrace Duration `yaml:"orphan_grace"`
 }
 
-// Operate holds the opt-in gates of plan §6.10; all default to false.
+// Operate holds the opt-in gates; all default to false.
 type Operate struct {
 	AllowTurbo           bool `yaml:"allow_turbo"`
 	AllowFindingStatus   bool `yaml:"allow_finding_status"`
@@ -113,7 +112,7 @@ type Operate struct {
 
 // Review configures review tools.
 type Review struct {
-	SQLEnabled bool `yaml:"sql_enabled"` // artex_sql; off until task isolation is proven (plan §6.9)
+	SQLEnabled bool `yaml:"sql_enabled"` // artex_sql; off until task isolation is proven
 }
 
 // MCP configures the MCP port.
@@ -137,7 +136,7 @@ type Turnlog struct {
 	Retention Duration `yaml:"retention"`
 }
 
-// Default returns the defaults of plan §5.
+// Default returns the defaults.
 func Default() *Config {
 	return &Config{
 		Listen: Listen{Model: ":8790", MCP: ":8795"},
@@ -251,7 +250,7 @@ func (c *Config) resolveSecrets(lookupEnv func(string) (string, bool)) {
 	c.ModelPort.APIKey = get(c.ModelPort.APIKeyEnv)
 }
 
-// Limits from ARTEX and the MCP clients (BUILD-SPEC §2, §4).
+// Limits from ARTEX and the MCP clients.
 const (
 	artexHeaderTimeout = 5 * time.Minute // ARTEX_LLM_RESPONSE_HEADER_TIMEOUT
 	artexIdleTimeout   = 3 * time.Minute // ARTEX_LLM_STREAM_IDLE_TIMEOUT

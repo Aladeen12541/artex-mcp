@@ -1,11 +1,9 @@
 # syntax=docker/dockerfile:1
 #
 # artex-mcp: a static, CGO-free binary on distroless/static, run as UID 65532
-# with no shell. Built by `make image`; the lab builds it from its own copy.
+# with no shell. Built by `make image`:
 #
-#   docker build -t artex-mcp:local .                          # the server
-#   docker build --target labupstream -t artex-mcp-labupstream:local .   # lab fake upstream
-#   docker build --target labtarget -t artex-mcp-labtarget:local .       # lab target
+#   docker build -t artex-mcp:local .
 #
 # The container needs no writable root filesystem: the turn log lives in
 # /data (a volume, owner-only), configuration is mounted read-only at
@@ -22,26 +20,9 @@ RUN go mod download
 COPY . .
 ARG VERSION=dev
 RUN go build -buildvcs=false -ldflags="-s -w -X main.version=${VERSION}" -o /out/artex-mcp ./cmd/artex-mcp \
- && go build -buildvcs=false -ldflags="-s -w" -o /out/labupstream ./test/labupstream \
- && go build -buildvcs=false -ldflags="-s -w" -o /out/labtarget ./lab/target \
  && mkdir -p /out/root/data \
  && chmod 0700 /out/root/data
 
-# The lab's fixed-reply upstream (deploy/docker-compose.dev.yml).
-FROM ${BASE_IMAGE} AS labupstream
-COPY --from=build /out/labupstream /labupstream
-USER 65532:65532
-EXPOSE 8080
-ENTRYPOINT ["/labupstream"]
-
-# The lab's only pentest target (lab/target, deploy/docker-compose.dev.yml).
-FROM ${BASE_IMAGE} AS labtarget
-COPY --from=build /out/labtarget /labtarget
-USER 65532:65532
-EXPOSE 8080
-ENTRYPOINT ["/labtarget"]
-
-# Last stage: the default target.
 FROM ${BASE_IMAGE} AS artex-mcp
 # /data is created owner-only for UID 65532, so a named volume mounted there
 # starts out with the mode the turn log requires (0700).

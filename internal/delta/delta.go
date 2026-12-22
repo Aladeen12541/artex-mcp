@@ -2,7 +2,7 @@
 // small, plain-text view an agent needs: it hashes messages canonically, keeps a
 // per-session chain of what has already been shown, recognises the echo of the
 // agent's own previous reply, detects compaction/rewrite, and tracks separate
-// system-prompt and tool-list changes (plan §6.4). View rendering and paging are
+// system-prompt and tool-list changes. View rendering and paging are
 // in view.go.
 package delta
 

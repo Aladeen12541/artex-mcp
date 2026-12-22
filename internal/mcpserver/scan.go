@@ -7,7 +7,7 @@ import (
 	"artex-mcp/internal/artexdb"
 )
 
-// Paged reads of the read-only database (plan §6.8). ActivitySince and the
+// Paged reads of the read-only database. ActivitySince and the
 // graph lists page by id; Edges has no cursor, so a node's edges are read per
 // relation.
 const (

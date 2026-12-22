@@ -1,14 +1,12 @@
 # Codex with artex-mcp
 
-Written against Codex CLI 0.179.0. Status: **verified end to end** on
-2026-12-21 with Codex 0.179.0 against the lab's artex-mcp (plan §9.4). Codex
-needs one extra setting, `default_tools_approval_mode` (see Connect). The
-result and the gaps found are at the end.
+Tested with Codex CLI 0.179.0. Codex needs one extra setting,
+`default_tools_approval_mode` (see Connect).
 
 ## What you need
 
 - artex-mcp running, with its MCP port at `http://127.0.0.1:8795/mcp`
-  (the lab, or `deploy/docker-compose.mcp.yml`).
+  (see `deploy/docker-compose.mcp.yml`).
 - A token for the label `codex`. The operator creates it once and it is
   printed once:
 
@@ -16,7 +14,7 @@ result and the gaps found are at the end.
   artex-mcp token add --config /config/config.yaml --label codex --create-tasks
   ```
 
-  (in the lab: `lab/artex-lab.sh mcp token add ...`). `--create-tasks` lets
+  `--create-tasks` lets
   Codex create tasks; leave it out if it should only serve and review.
 - `artex-mcp setup apply` run after the token exists, so ARTEX has the
   profile "Codex (MCP)". `setup verify` prints its id.
@@ -82,9 +80,7 @@ values above leave margin. Results stay under about 20,000 characters
 ## Prompts
 
 Codex 0.179.0 does not offer MCP prompts, so `drive`, `serve_session`,
-`review` and `new_task` are not available as commands. The 2026-12-21 run
-confirmed this: Codex's model reported that the client exposes no prompts.
-The server's instructions carry the serving rules, and the `artex` skill and
+`review` and `new_task` are not available as commands. The server's instructions carry the serving rules, and the `artex` skill and
 the steps below hold the same playbooks. Paste the one you need, for example:
 
 > Drive ARTEX task 12 in hybrid mode with the artex tools: read it with
@@ -221,7 +217,7 @@ The serving rules, which the server also sends at the top of every
   `oauth error: unknown token`, but Codex shows only this warning. Ask the
   operator (`token list`), then set a new token in `ARTEX_MCP_TOKEN`.
 
-## Acceptance checklist (plan §9.4)
+## Check that it works
 
 | Check | How | Expected |
 |---|---|---|
@@ -232,33 +228,9 @@ The serving rules, which the server also sends at the top of every
 | Token revocation | operator: `token revoke --label codex`; call any tool | fails within a few seconds |
 | Serving | first session, step 6 | two turns answered; ARTEX shows the tool calls in the task's activity |
 
-Result: **passed** on 2026-12-21 with Codex 0.179.0 against the lab's
-artex-mcp, using a fresh `codex` token with `--create-tasks`.
-
-- **Setup.** One `codex exec --json` session (74 s, one turn with 14 artex
-  calls) did every check, and a tiny one ran after the revocation.
-- **Isolation.** `--ignore-user-config` kept `~/.codex/config.toml` out. The
-  model and the artex entry above were passed with `-m` and `-c`.
-- **Sandbox.** `--sandbox read-only` ran in a scratch git repository, with
-  the skill in `.agents/skills/artex`. Codex read the skill with `cat` inside
-  the sandbox; the artex calls ran outside it.
-- **First attempt.** It ran without `default_tools_approval_mode` and was
-  stopped. Only the read-only calls ran: `brain_status`, `artex_tasks`, and
-  the denied `artex_task`. The rest were cancelled as described in Connect.
-
-| Check | Observed |
-|---|---|
-| Authentication | connected. With the revoked token: `MCP server unavailable ... HTTP response error`, and no artex tools in the session |
-| Tool and prompt discovery | 23 tools; no prompts (gap, see Prompts) |
-| Permitted read | `brain_status` named the profile "Codex (MCP)". `artex_task` on the task it created; `artex_tasks` listed only that task |
-| Denied request | `artex_task` and `artex_control` (pause) on a task without a grant: one-line refusals, recorded as denied in the audit log |
-| Token revocation | right after `token revoke`, a new session had no artex tools; the same token got HTTP 400 `oauth error: unknown token` |
-| Serving | The model ran these calls in order: `artex_task_create` with `brain: "self"`; `brain_route` (planner, worker and main agent to the upstream); `brain_claim` on the goals session. It answered two turns with `brain_reply`: scope, constraint and goal tool calls, then a text reply that ended the turn. Last came `brain_release(to="upstream")`. The turn log shows both turns answered by `codex`. ARTEX's activity shows the three tool calls. The task finished `done` with its goal met |
-
-Gaps, with workarounds:
+## Known gaps
 
 - **Approvals:** artex calls need `default_tools_approval_mode = "approve"`.
 - **Prompts:** none. Use the skill or paste a playbook.
 - **Bad or revoked token:** it shows only as a startup warning. See
   Troubleshooting.
-- **`--ignore-user-config`:** it also skips your model setting, so pass `-m`.

@@ -7,7 +7,6 @@
 
 <p align="center">
   <a href="https://github.com/Aladeen12541/artex-mcp/actions/workflows/ci.yml"><img src="https://github.com/Aladeen12541/artex-mcp/actions/workflows/ci.yml/badge.svg" alt="ci"></a>
-  <img src="https://img.shields.io/badge/e2e-13%2F13%20on%202026--12--22-0a7ea4?labelColor=0e141f" alt="end-to-end suite: 13 of 13 passed on 2026-12-22">
   <img src="https://img.shields.io/badge/tested%20with-Claude%20Code%20%C2%B7%20Codex%20%C2%B7%20Hermes-0a7ea4?labelColor=0e141f" alt="tested with Claude Code, Codex and Hermes">
   <br>
   <img src="https://img.shields.io/badge/go-1.26.3-232d3e?labelColor=0e141f&amp;logo=go&amp;logoColor=white" alt="Go 1.26.3">
@@ -40,7 +39,6 @@ your agents, and an OpenAI-compatible model port that only ARTEX calls.
 
 [What it does](#what-it-does)<br>
 [One real job](#one-real-job)<br>
-[Status](#status)<br>
 [How it works](#how-it-works)<br>
 [Routes and fallback](#routes-and-fallback)<br>
 [Leases](#leases)
@@ -50,7 +48,6 @@ your agents, and an OpenAI-compatible model port that only ARTEX calls.
 
 **Get it running**
 
-[Quick start in the lab](#quick-start-in-the-lab)<br>
 [Deploy next to ARTEX](#deploy-next-to-artex)<br>
 [Connect your agent](#connect-your-agent)<br>
 [The agent skill](#the-agent-skill)
@@ -153,68 +150,12 @@ agent is online. Which turns go where is set per role; see
   <img src="docs/assets/job-light.svg" alt="Chart of one real task. Claude Code answered ten turns in 65 seconds: goals 2, planner 3, worker 3, planner 2. The goal was proven after 62 seconds" width="100%">
 </picture>
 
-This is a recording, not a mock-up. In the lab, Claude Code created a task with
+This is a recording, not a mock-up. Claude Code created a task with
 `brain: "self"` ("confirm that the target serves its home page to anonymous
 users"), then answered every call ARTEX made. The timings come from the turn
 log. Afterwards `artex_review` passed six checks and warned on one: a fact that
 cited only the agent's own words. That is the kind of thing it is there to
 catch.
-
-## Status
-
-Each row is a recorded run.
-
-| Check | What ran | Result | Date |
-|---|---|---|---|
-| Unit tests | `go test -race ./...`: 25 packages with tests | ✅ all pass | 2026-12-22 |
-| End-to-end | `make e2e` against artex-lab: 13 tests ([details](#what-each-end-to-end-test-proves)) | ✅ 13/13 in 580.8 s | 2026-12-22 |
-| Real clients | Claude Code 2.1.354, Codex 0.179.0 and Hermes v1.0.8 against the lab's artex-mcp, 5 checks each | ✅ 5/5 for each client | 2026-12-21 |
-| One full job by a real agent | Claude Code 2.1.356 as ARTEX's brain in the lab: created the task, served goals, planner and worker, proved the goal, reviewed the run | ✅ 10 turns in 2 min, none refused | 2026-12-22 |
-| Compatibility | `make compat` on ARTEX main `bebbab3`: header check, Norma N1–N13, setup verify, E1 | ✅ pass in 5 min | 2026-12-22 |
-| Container hardening | `TestContainerHardening`, part of the e2e run | ✅ UID 65532, read-only root filesystem, CapEff 0, NoNewPrivs 1, only port 8795 published | 2026-12-22 |
-| CI | `.github/workflows/ci.yml`: `go mod verify`, `make lint`, `make vet`, `make test`, `make build` | see the badge at the top | on every push to `main` and every pull request |
-
-<details>
-<summary><b>The five checks each real client passed</b></summary>
-
-1. Connect and list the tools.
-2. A permitted read.
-3. A refused request.
-4. Serve two brain turns so that an ARTEX task finishes.
-5. A revoked token is refused.
-
-Each guide in [`docs/clients/`](docs/clients/) ends with that client's result
-and its gaps.
-
-</details>
-
-### What each end-to-end test proves
-
-<details>
-<summary><b>13 tests, 580.8 s in total (2026-12-22)</b></summary>
-
-| Test | What it proves | Time |
-|---|---|---|
-| E1 `TestE1AgentServesEveryRole` | A task on the agent's profile runs goals → planner → worker → planner entirely on a scripted agent. It also makes the live half of the session-header check, with a credential holding a canary password for the hygiene test. | 6.53 s |
-| E2 `TestE2Hybrid` | Hybrid mode: goals and planner on the agent, workers on the upstream. The agent creates the task, so it holds operator access, and routes the worker role upstream before ARTEX's first turn reaches it. | 5.67 s |
-| E3 `TestE3TakeoverAndRelease` | In the middle of a worker session the agent releases the session to the queue; a second connection of the same agent takes it over, then releases it to the upstream, which finishes the run. The transcript continues across both handoffs; no turn is lost or doubled. | 5.65 s |
-| E4 `TestE4OnAbsentUpstream` | `on_absent: upstream`, both ways a turn finds no agent: a planner routed to an agent that is not attached goes upstream at once; a worker whose agent is attached but does not claim goes upstream after `attach_timeout`. ARTEX sees no error. | 37.84 s |
-| E5 `TestE5KillArtexMCPFailsOver` | artex-mcp is killed while the agent holds a turn. ARTEX retries, then fails the task over to a direct provider profile second in its chain, and the task completes. | 377.13 s |
-| E6 `TestE6ApprovalResumes` | An ARTEX intercept rule with `action=ask` holds the worker's `curl`. `brain_wait` reports `waiting_on: approval #<id>`, a human approves the item in ARTEX, and the turn resumes to the end. | 35.61 s |
-| E7 `TestE7TwoAgentsByLabel` | Two agents with different labels on one task: the planner routed to `agent:codex`, everything else on `agent:claude-code`. Each takes only its own roles; codex's attempt to claim a worker session is refused. | 5.66 s |
-| E8 `TestE8UITaskAutoAccess` | A human creates a task in ARTEX with the agent's profile. The agent gets access automatically and serves the goals turn; a second agent cannot see the task. Switching the task to the upstream profile sends the next turn upstream. | 5.68 s |
-| E9 `TestE9AgentCreatesTask` | The agent creates a task with `artex_task_create` and its own profile. The goals turn, which ARTEX sends while the create call is still in flight, is served without an error. Assigning another agent's profile is refused. | 4.17 s |
-| Lease `TestLeaseExpiryFallsBack` | An agent claims a turn and goes silent. Its lease expires after `lease_ttl`, the turn goes back to the queue, and with no claim within `attach_timeout`, `on_absent: upstream` answers into the stream ARTEX already holds open. ARTEX sees no error. | 82.16 s |
-| Hygiene `TestZHygiene` | A `brain_reply` whose arguments fail the schema and carry a fresh canary is refused before any tool runs, and audited as a deny that names the argument at fault, never its value. The canaries appear in no log, turn-log file, setup state, configuration or MCP error text. | 1.79 s |
-| Hardening `TestContainerHardening` | artex-mcp and the lab services run as a non-root user with a read-only root filesystem, no capabilities and `no-new-privileges`, both as configured and as the kernel sees the process. artex-mcp publishes only port 8795. | 0.48 s |
-| Rollback `TestZZSetupRollback` | `setup verify`, then `apply`, then `rollback` with artex-mcp stopped: everything setup made is removed and nothing is left in place. A two-pass apply restores it, and a third apply changes nothing. | 12.47 s |
-
-The lab sets `lease_ttl: 45s` and `attach_timeout: 30s`
-([`lab/mcp-config.yaml`](lab/mcp-config.yaml)), which keeps the waits in E4 and
-the lease test short. E5's six minutes are ARTEX's failover delay; see
-[Timeouts](#timeouts).
-
-</details>
 
 ## How it works
 
@@ -457,59 +398,6 @@ stateDiagram-v2
   <img src="docs/assets/part-2-light.svg" alt="Part 2: Get it running" width="100%">
 </picture>
 </p>
-
-## Quick start in the lab
-
-[`lab/`](lab/README.md) runs a full ARTEX stack inside one Docker-in-Docker
-container with its own Docker daemon, and artex-mcp next to it with an
-offline upstream, `labupstream`: it answers ARTEX's goals, planner and worker
-turns from a script that runs the task against the lab's own target, and
-every other turn with "ok". Nothing leaves the lab. You need Docker on the
-host, host ports 8795 and 8797 free, and an ARTEX checkout at `ARTEX_SRC`
-(default `~/artexv2`), which the lab only reads.
-
-**1. Build the lab, with ARTEX inside it.** The first `up` builds the images
-(about 18 minutes in our run).
-
-```bash
-lab/artex-lab.sh create && lab/artex-lab.sh sync && lab/artex-lab.sh up && lab/artex-lab.sh init
-```
-
-**2. Make a token for your agent.** It is printed once: keep it for the
-client.
-
-```bash
-lab/artex-lab.sh mcp token add --config /config/config.yaml --label claude-code --create-tasks
-```
-
-**3. Run setup, first pass.** It stops at the profiles. That is expected:
-artex-mcp is not running yet.
-
-```bash
-lab/artex-lab.sh mcp-setup apply
-```
-
-**4. Start artex-mcp** and the fake upstream, then finish and check setup.
-
-```bash
-lab/artex-lab.sh exec docker compose --profile mcp up -d
-lab/artex-lab.sh mcp-setup apply
-lab/artex-lab.sh mcp-setup verify
-```
-
-Then:
-
-1. Connect a client to `http://127.0.0.1:8795/mcp` with the token
-   ([Connect your agent](#connect-your-agent)).
-2. Call `brain_next(wait_s=40)` from the agent, so ARTEX's first turn waits
-   for it.
-3. In the ARTEX UI at <http://127.0.0.1:8797> (user `ARTEX`, password
-   `ARTEX_ADMIN_PASSWORD` from `lab/.env`), pick "Claude Code (MCP)" for a
-   task. Or let the agent create one with `artex_task_create` and
-   `brain: "self"`.
-
-[`lab/README.md`](lab/README.md) ("artex-mcp in the lab") covers later
-changes, logs and teardown.
 
 ## Deploy next to ARTEX
 
@@ -837,7 +725,7 @@ Each agent gets its own token, tied to a label. Tokens are `amcp_` followed by
 64 hex characters (256 bits), printed once; only their SHA-256 digests are
 stored, in `tokens.yaml` (mode 0600). Labels are 1 to 63 characters of
 `a-z 0-9 . _ -`, starting with a letter or digit. Run these through
-`artex-mcp-admin` (or `lab/artex-lab.sh mcp …`):
+`artex-mcp-admin`:
 
 ```bash
 artex-mcp token add     --config /config/config.yaml --label codex [--create-tasks]
@@ -947,7 +835,7 @@ config validation refuses values that would not.
 > worker run 20 minutes of wall-clock time (`run_seconds`, 1200 by default), and
 > every second your agent thinks, or waits for you to approve a tool call,
 > counts. An agent that takes a minute per turn gets about 20 turns. ARTEX main
-> (checked at `9657aabb`) applies the limit to planner rounds too. Raise it in
+> applies the limit to planner rounds too. Raise it in
 > ARTEX's UI, in the settings of the worker agent (and of the planner, on such
 > a version), for example to 3600; 0 means no limit. The setting covers every
 > task, and artex-mcp does not change it.
@@ -957,9 +845,9 @@ move the task to its next profile at once. It switches only after 3
 consecutive failed calls on one profile (`llmFailStreakThreshold` in ARTEX's
 `server/task_llm.go`). Its planner waits 30 s, then 5 minutes, between failed
 rounds (`PlanningRetryDelay`, `db/planner_progress.go`), and each failed call
-spends about 12 s on ARTEX's own connect and stream retries. In the lab test
-(E5) a task whose planner turn was cut off went on with a direct profile 6m7s
-after the kill. artex-mcp has no setting for these delays.
+spends about 12 s on ARTEX's own connect and stream retries. So a task whose
+planner turn was cut off goes on with a direct profile about 6 minutes after
+the kill. artex-mcp has no setting for these delays.
 
 > [!TIP]
 > Only a profile that does not go through artex-mcp helps here, such as a
@@ -982,13 +870,12 @@ The header is read from a pipe, so the token stays out of the process list.
 `db_ok` is a live check of the read-only database: a ping that waits at most
 1 s, made at `db_checked_at` and reused for at most 15 s. The ARTEX check
 lists tasks with a 5 s timeout. There is no unauthenticated health endpoint;
-the lab's `mcp-up` treats an HTTP 400 on a token-less `POST /mcp` as "up".
+a probe can treat an HTTP 400 on a token-less `POST /mcp` as "up".
 
 ### Logs
 
 ```bash
 docker compose logs artex-mcp            # deployment, from ARTEX's checkout
-lab/artex-lab.sh logs artex-mcp          # lab
 ```
 
 artex-mcp logs JSON lines to stderr at `log_level` (`debug`, `info`, `warn`,
@@ -1394,44 +1281,19 @@ Usage of skill export:
 | Level | Command | Needs | Covers |
 |---|---|---|---|
 | Everything local | `make` | Go | gofmt check, `go vet`, `go test -race`, and the build of `bin/artex-mcp` |
-| Unit | `make test` (`go test -race ./...`) | Go; no network, no Docker | every package, including the Norma contract tests N1–N13 against an in-process artex-mcp, and a broker soak test |
+| Unit | `make test` (`go test -race ./...`) | Go; no network, no Docker | every package, including contract tests with Norma, ARTEX's LLM client, against an in-process artex-mcp, and a broker soak test |
 | Integration | `make test-integration` | `ARTEX_MCP_TEST_PG_DSN`: a scratch PostgreSQL loaded with ARTEX's schema | the read-only role and views, the service user, setup apply, verify and rollback against real Postgres |
-| End-to-end | `make e2e` | artex-lab up, with artex-mcp set up and the test tokens | the 13 tests in [Status](#status) |
-| Header check | `make headercheck` | an ARTEX checkout at `ARTEX_SRC` (default `~/artexv2`); the lab for the live half | ARTEX's own provider sends `X-Artex-Session` for every role, and artex-mcp parses ARTEX's session ids the same way |
-| Compatibility | `make compat` | `ARTEX_SRC`, network access to fetch ARTEX main and its Norma, the lab | the header check, Norma N1–N13, setup verify and E1 against ARTEX main; then the lab is put back |
-| CI | [`.github/workflows/ci.yml`](.github/workflows/ci.yml) | GitHub Actions | `go mod verify`, `make lint`, `make vet`, `make test`, `make build` on pushes to `main`, pull requests and manual runs. It does not run the integration or end-to-end tests. |
+| CI | [`.github/workflows/ci.yml`](.github/workflows/ci.yml) | GitHub Actions | `go mod verify`, `make lint`, `make vet`, `make test`, `make build` on pushes to `main`, pull requests and manual runs |
 
 ```bash
 # Integration: a scratch database with ARTEX's db/schema.sql, then db/migrations/*.sql in order
 ARTEX_MCP_TEST_PG_DSN='host=... user=... dbname=... password=...' make test-integration
-
-# End-to-end: once per lab, after create, sync, up, init and the setup in Quick start
-lab/artex-lab.sh mcp-token claude-code --create-tasks
-lab/artex-lab.sh mcp-token codex
-lab/artex-lab.sh mcp-setup apply      # adds the profile of each new label
-lab/artex-lab.sh mcp-up
-make e2e                               # E1–E9, lease expiry, hygiene, hardening, rollback
-make e2e E2E_RUN=TestE4                # one test
 ```
 
 > [!CAUTION]
 > The integration tests create and drop the role `artex_brain_ro` and a test
 > user, and insert and delete their own rows. Never point
 > `ARTEX_MCP_TEST_PG_DSN` at a database in use.
-
-<details>
-<summary><b>What the end-to-end and compatibility runs touch</b></summary>
-
-The end-to-end tests read the lab's tokens and admin password from
-`lab/.env` (or the file named by `ARTEX_LAB_ENV`) and never print them;
-`E2E_KEEP_TASKS=1` keeps the tasks they create. `make compat` only reads
-`ARTEX_SRC`: it fetches ARTEX main and its Norma into a temporary directory,
-rebuilds the lab on ARTEX main for E1, and rebuilds it on `ARTEX_SRC`
-afterwards; `test/compat.sh restore` puts the lab back after an interrupted
-run. `go vet` also runs with the `e2e` tag, so the end-to-end code is checked
-in CI even though it does not run there.
-
-</details>
 
 ## Project layout
 
@@ -1464,39 +1326,23 @@ artex-mcp/
 │   └── validate/           brain_reply tool-call validation
 ├── deploy/
 │   ├── docker-compose.mcp.yml   overlay for an ARTEX compose stack
-│   ├── docker-compose.dev.yml   the lab's overlay
 │   └── sql/                     brain_ro.sql and brain_ro_drop.sql (embedded)
 ├── docs/
-│   ├── assets/             this README's artwork, and the script that draws it
+│   ├── assets/             this README's artwork
 │   ├── clients/            Claude Code, Codex and Hermes guides
-│   ├── skill.md            the agent skill
-│   ├── BUILD-SPEC.md       verified ARTEX, Norma, SDK and client facts
-│   └── PART-C-BRIEF.md, PART-D-BRIEF.md   implementation briefs
-├── lab/                    artex-lab: the sealed ARTEX lab (see lab/README.md)
-│   └── target/             the lab's only pentest target
+│   └── skill.md            the agent skill
 ├── skills/artex/           the agent skill: SKILL.md and references/
 ├── test/
-│   ├── e2e/                end-to-end suite (build tag e2e)
-│   ├── norma/              Norma contract tests N1–N13 and a soak test
-│   ├── headercheck/        session-header check, a separate module built against ARTEX
-│   ├── fakeagent/          scripted MCP brain client for the e2e tests
+│   ├── norma/              contract tests with ARTEX's LLM client, and a soak test
+│   ├── fakeagent/          scripted MCP client for unit tests
 │   ├── fakeupstream/       scripted OpenAI-compatible upstream for unit tests
-│   ├── fakes/              in-memory fakes of the core interfaces
-│   ├── labscript/          the scripted brain of the e2e tests
-│   ├── labupstream/        the lab's offline upstream
-│   └── compat.sh           make headercheck / make compat
+│   └── fakes/              in-memory fakes of the core interfaces
 ├── config.example.yaml     every key with its default
-├── Dockerfile              distroless image; also the lab's upstream and target
+├── Dockerfile              distroless image
 └── Makefile
 ```
 
 </details>
-
-Code comments cite "plan §…" and "doctrine §…": the implementation plan and
-doctrine behind this repository are local notes (`implementation-plan.md`,
-`doctrine.md`, kept next to the ARTEX checkout in `~/artexv2`), not part of
-either repository. [`docs/BUILD-SPEC.md`](docs/BUILD-SPEC.md) records the
-verified facts the code relies on.
 
 ## Limitations and known gaps
 
@@ -1531,11 +1377,11 @@ verified facts the code relies on.
   how busy the server is. Attached labels also include every agent that polled
   `brain_next` without a `task` filter. Pending turns, leases, routes and the
   per-task lines are limited to the token's tasks.
-- **CI runs unit checks only.** The integration and end-to-end suites need
-  Postgres and the lab and run locally.
-- **Compatibility is checked by hand.** `make compat` tests ARTEX main when you
-  run it; a later ARTEX change to session ids, profile fields or routes can
-  break artex-mcp until the next run.
+- **CI runs unit checks only.** The integration tests need Postgres and run
+  locally.
+- **ARTEX updates can break it.** artex-mcp relies on ARTEX's session ids,
+  profile fields and routes. After an ARTEX upgrade, run `artex-mcp setup verify`
+  and serve one test task.
 
 ## FAQ
 
@@ -1566,7 +1412,7 @@ after 3 failed calls in a row on the same profile, so expect a delay (see
 
 Yes, by role. Route each role to a label with `brain_route`, for example
 the planner to `agent:codex` and the rest to `agent:claude-code`. Each agent
-can claim only its own roles (end-to-end test E7).
+can claim only its own roles.
 
 </details>
 

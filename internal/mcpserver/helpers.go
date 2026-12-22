@@ -25,7 +25,7 @@ const maxReason = 200
 // authorised caller may see) on one line, control characters stripped, at most
 // 200 characters. Any other status keeps a short status summary and a
 // transport failure the generic message: never a response body, and nothing
-// here is logged (plan §6.8, §6.10).
+// here is logged.
 func apiError(err error) error {
 	var e *artexapi.Error
 	if errors.As(err, &e) {

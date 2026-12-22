@@ -1,6 +1,6 @@
 package mcpserver
 
-// Tool descriptions (doctrine §19.2). They are hints to the model; keep them
+// Tool descriptions. They are hints to the model; keep them
 // short and action-oriented.
 const (
 	descBrainStatus     = "Server health, your own ARTEX agent profile, agents attached by label, the route map, pending model-port turns and sessions pinned to the upstream, for your tasks."
@@ -32,7 +32,7 @@ const (
 	descArtexFinding    = "Deepen a finding into a new intent, start a retest, or set its status (gated). Needs operator access on the finding's task."
 )
 
-// Prompt descriptions (doctrine §19.3).
+// Prompt descriptions.
 const (
 	descPromptDrive        = "Dispatcher playbook: orient, set routes, then loop brain_next → hand each session to a serving context → watch artex_events → intervene."
 	descPromptServeSession = "The serving rules and the claim → reply → wait loop for one session."

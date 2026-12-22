@@ -1,5 +1,5 @@
 // Package upstream forwards a model-port request to the one configured upstream
-// provider (plan §6.6): it replaces Authorization with the upstream key, strips
+// provider: it replaces Authorization with the upstream key, strips
 // X-Artex-Session, rewrites the model, streams the response back with flushing,
 // and extracts usage for the turn record. It never logs request or response
 // bodies, headers values, or credentials.
@@ -20,7 +20,7 @@ import (
 	"artex-mcp/internal/oai"
 )
 
-// Options configures the upstream client. Part C fills these from config.
+// Options configures the upstream client.
 type Options struct {
 	BaseURL    string // e.g. http://fakeupstream:8080/v1 (no trailing /chat/completions)
 	APIKey     string

@@ -1,4 +1,4 @@
-// Package fakeagent is a scripted MCP "brain" client used in end-to-end tests.
+// Package fakeagent is a scripted MCP "brain" client used in tests.
 // It drives artex-mcp's brain_* tools the way an external agent (Codex, Claude
 // Code, Hermes) would: streamable HTTP transport with a bearer token, no
 // standalone SSE (the stateless server answers GET with 405).
@@ -15,8 +15,6 @@ import (
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-
-	"artex-mcp/test/labscript"
 )
 
 // Agent is a connected MCP client session for one principal/token.
@@ -336,27 +334,4 @@ func (a *Agent) ReadAll(ctx context.Context, session, part string) (string, erro
 		offset = next
 	}
 	return "", errors.New("brain_read: too many pages")
-}
-
-// History reads a session's whole conversation (brain_read part=history,
-// every page) back into messages.
-func (a *Agent) History(ctx context.Context, session string) ([]labscript.Message, error) {
-	text, err := a.ReadAll(ctx, session, "history")
-	if err != nil {
-		return nil, err
-	}
-	return labscript.ParseHistory(text), nil
-}
-
-// Calls turns the lab script's tool calls into brain_reply tool calls.
-func Calls(act labscript.Action) ([]ToolCall, error) {
-	out := make([]ToolCall, 0, len(act.Calls))
-	for _, c := range act.Calls {
-		var args map[string]any
-		if err := json.Unmarshal([]byte(c.Arguments), &args); err != nil {
-			return nil, fmt.Errorf("script call %s: %w", c.Name, err)
-		}
-		out = append(out, ToolCall{Name: c.Name, Arguments: args})
-	}
-	return out, nil
 }

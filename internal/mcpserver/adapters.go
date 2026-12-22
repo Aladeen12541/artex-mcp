@@ -10,7 +10,7 @@ import (
 	"artex-mcp/internal/review"
 )
 
-// eventsSource adapts the ARTEX API to events.Source (plan §6.11). The API is
+// eventsSource adapts the ARTEX API to events.Source. The API is
 // always present; the read-only database, when configured, is used elsewhere.
 type eventsSource struct{ api *artexapi.Client }
 
@@ -72,8 +72,8 @@ func (e eventsSource) Since(ctx context.Context, taskID, after int64, limit int)
 	return out, len(out) == limit && limit > 0, nil
 }
 
-// reviewData adapts the read-only database and the API to review.Data
-// (plan §6.8, decision 8). The graph checks need the database; when it is nil
+// reviewData adapts the read-only database and the API to review.Data.
+// The graph checks need the database; when it is nil
 // they return review.ErrNoDB and the engine marks them skipped. The graph lists
 // are read whole, up to graphCap nodes; the activity is paged once (up to
 // activityCap rows) and shared by the checks that read it.

@@ -17,7 +17,7 @@ import (
 )
 
 // Options configures a Broker. Durations and the clock are injectable for
-// tests; zero values fall back to the plan's defaults (§5).
+// tests; zero values fall back to the defaults.
 type Options struct {
 	LeaseTTL        time.Duration // default 5m
 	MaxWait         time.Duration // cap on any wait_s, default 40s
@@ -376,7 +376,7 @@ func (b *Broker) expireLeaseLocked(s *sessionState, now time.Time) bool {
 
 // fallBackLocked applies on_absent to a committed turn that went back to the
 // queue (its lease expired, or its holder released it to the queue) and that
-// no agent claimed again within attach_timeout (plan §6.3 "Expiry"). The
+// no agent claimed again within attach_timeout. The
 // stream is open, so upstream copies the upstream answer into it and fail
 // aborts it; wait keeps the turn claimable. Returns true if anything changed.
 func (b *Broker) fallBackLocked(s *sessionState, now time.Time) bool {
@@ -698,7 +698,7 @@ func (b *Broker) NoteUpstream(sessionID string) {
 
 // AwaitClaim blocks until the turn is ready to stream, should passthrough
 // upstream, should 503, or was cancelled. It implements the attach check and
-// header-commit policy (plan §6.2). ctx is ARTEX's request context.
+// header-commit policy. ctx is ARTEX's request context.
 func (p *Pending) AwaitClaim(ctx context.Context) Disposition {
 	b := p.b
 	b.mu.Lock()

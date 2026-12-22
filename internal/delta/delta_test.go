@@ -200,7 +200,7 @@ func TestDeltaViewUntrustedFrame(t *testing.T) {
 		t.Error("tool output must be wrapped in the UNTRUSTED_OUTPUT marker")
 	}
 	if !strings.Contains(v, "SECRET_TOKEN=abc") {
-		t.Error("content must be shown verbatim (credentials included, plan §6.8)")
+		t.Error("content must be shown verbatim (credentials included)")
 	}
 	if !strings.Contains(v, "call_a") {
 		t.Error("tool result should name its call id")

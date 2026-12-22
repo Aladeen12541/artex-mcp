@@ -1,13 +1,11 @@
 # Hermes with artex-mcp
 
-Written against the Hermes Agent v1.0.8 source. Status: **verified end to
-end** on 2026-12-21 with Hermes v1.0.8 against the lab's artex-mcp (plan §9.4).
-The result and the gaps found are at the end.
+Tested with Hermes Agent v1.0.8.
 
 ## What you need
 
 - artex-mcp running, with its MCP port at `http://127.0.0.1:8795/mcp`
-  (the lab, or `deploy/docker-compose.mcp.yml`).
+  (see `deploy/docker-compose.mcp.yml`).
 - A token for the label `hermes`. The operator creates it once and it is
   printed once:
 
@@ -15,7 +13,7 @@ The result and the gaps found are at the end.
   artex-mcp token add --config /config/config.yaml --label hermes --create-tasks
   ```
 
-  (in the lab: `lab/artex-lab.sh mcp token add ...`). `--create-tasks` lets
+  `--create-tasks` lets
   Hermes create tasks; leave it out if it should only serve and review.
 - `artex-mcp setup apply` run after the token exists, so ARTEX has the
   profile "Hermes (MCP)". `setup verify` prints its id.
@@ -86,10 +84,9 @@ Hermes offers MCP prompts through two utility tools:
 one in plain words, for example: "get the artex prompt drive with task 12 and
 mode hybrid, then follow it".
 
-So a chat session counts 25 artex entries: the 23 tools plus these two. In
-the 2026-12-21 run, the model called `list_prompts` and got the four
-prompts. Hermes keeps MCP tools behind `tool_search` until they are needed,
-and the model found them there without help.
+So a chat session counts 25 artex entries: the 23 tools plus these two.
+Hermes keeps MCP tools behind `tool_search` until they are needed,
+and the model finds them there.
 
 | Prompt | Arguments | What it does |
 |---|---|---|
@@ -188,8 +185,7 @@ the skill and artex toolsets:
 hermes -p <profile> chat -t skills,mcp-artex
 ```
 
-That session has no shell, web or file tools. The 2026-12-21 check served
-this way, from a one-shot chat; the `delegate_task` route was not exercised.
+That session has no shell, web or file tools.
 
 With a child, the parent only dispatches: it runs the `drive` playbook, calls
 `brain_next`, and starts one child per session with the `serve_session`
@@ -229,7 +225,7 @@ The serving rules, which the server also sends at the top of every
   `oauth error: unknown token`, but Hermes does not show that text, so ask
   the operator (`token list`) when calls fail this way.
 
-## Acceptance checklist (plan §9.4)
+## Check that it works
 
 | Check | How | Expected |
 |---|---|---|
@@ -240,33 +236,12 @@ The serving rules, which the server also sends at the top of every
 | Token revocation | operator: `token revoke --label hermes`; call any tool | fails within a few seconds |
 | Serving | first session, step 6, from a `delegate_task` child | two turns answered; ARTEX shows the tool calls in the task's activity |
 
-Result: **passed** on 2026-12-21 with Hermes v1.0.8 against the lab's
-artex-mcp, using a fresh `hermes` token with `--create-tasks`.
-
-- **Profile.** The run used a temporary profile:
-  `hermes profile create <name> --clone --no-alias`. The profile kept the
-  default's model and logins. Its only MCP server was artex, with the token
-  as `MCP_ARTEX_API_KEY` in the profile's `.env`. The skill was exported into
-  the profile's `skills/`.
-- **Session.** One one-shot chat (`chat --query-file ... --oneshot -t
-  skills,mcp-artex`, 60 s) did every check, and a tiny one ran after the
-  revocation. The profile was then deleted.
-- **First attempt.** The first chat started before the gateway had connected
-  artex, and saw no artex tools (see Connect).
-
-| Check | Observed |
-|---|---|
-| Authentication | `hermes mcp test artex`: connected, 23 tools. With the revoked token, calls failed (see Dropping out) |
-| Tool and prompt discovery | 25 entries in the session: 23 tools plus `list_prompts` and `get_prompt`. `list_prompts` returned the 4 prompts |
-| Permitted read | `brain_status` named the profile "Hermes (MCP)". `artex_task` on the task it created; `artex_tasks` listed only that task |
-| Denied request | `artex_task` and `artex_control` (pause) on a task without a grant: one-line refusals, recorded as denied in the audit log |
-| Token revocation | right after `token revoke`, `brain_status` failed; the same token got HTTP 400 `oauth error: unknown token` |
-| Serving | Done from the main chat context with the two toolsets above, not from a `delegate_task` child. The model ran these calls in order: `artex_task_create` with `brain: "self"`; `brain_route` (planner, worker and main agent to the upstream); `brain_claim` on the goals session. It answered two turns with `brain_reply`: scope, constraint and goal tool calls, then a text reply that ended the turn. Last came `brain_release(to="upstream")`. The turn log shows both turns answered by `hermes`. ARTEX's activity shows the three tool calls. The task finished `done` with its goal met |
-
-Gaps, with workarounds:
+## Known gaps
 
 - **Token from the shell:** chat sessions ignore it. Put the token in the
   profile's `.env`, and wait for the gateway to connect (see Connect).
 - **Revoked token:** it shows as a generic error. See Dropping out.
 - **`hermes chat --run-budget`:** a gateway chat refuses it. Use
   `agent.run_budget_seconds` in `config.yaml`.
+- **`delegate_task`:** serving from a child agent has not been tested; serving
+  from the main chat has.

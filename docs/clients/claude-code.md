@@ -1,13 +1,11 @@
 # Claude Code with artex-mcp
 
-Written against Claude Code 2.1.353. Status: **verified end to end** on
-2026-12-21 with Claude Code 2.1.354 against the lab's artex-mcp (plan §9.4).
-The result and the gaps found are at the end.
+Tested with Claude Code 2.1.354.
 
 ## What you need
 
 - artex-mcp running, with its MCP port at `http://127.0.0.1:8795/mcp`
-  (the lab, or `deploy/docker-compose.mcp.yml`).
+  (see `deploy/docker-compose.mcp.yml`).
 - A token for the label `claude-code`. The operator creates it once and it is
   printed once:
 
@@ -15,7 +13,7 @@ The result and the gaps found are at the end.
   artex-mcp token add --config /config/config.yaml --label claude-code --create-tasks
   ```
 
-  (in the lab: `lab/artex-lab.sh mcp token add ...`). `--create-tasks` lets
+  `--create-tasks` lets
   Claude Code create tasks; leave it out if it should only serve and review.
 - `artex-mcp setup apply` run after the token exists, so ARTEX has the
   profile "Claude Code (MCP)". `setup verify` prints its id.
@@ -221,7 +219,7 @@ session that has no Bash or web tools allowed.
   `/mcp` does not help: get a new token, set `ARTEX_MCP_TOKEN` and restart
   Claude Code.
 
-## Acceptance checklist (plan §9.4)
+## Check that it works
 
 | Check | How | Expected |
 |---|---|---|
@@ -232,38 +230,8 @@ session that has no Bash or web tools allowed.
 | Token revocation | operator: `token revoke --label claude-code`; call any tool | fails within a few seconds |
 | Serving | first session, step 6 | two turns answered; ARTEX shows the tool calls in the task's activity |
 
-Result: **passed** on 2026-12-21 with Claude Code 2.1.354 against the lab's
-artex-mcp, using a fresh `claude-code` token with `--create-tasks`.
-
-- **Setup.** One headless session (`claude -p`, 49 s, 20 model turns) did
-  every check, and a second, tiny one ran after the revocation.
-- **Connection.** The server came from `--mcp-config` (the `.mcp.json` form
-  above, with the token taken from `ARTEX_MCP_TOKEN`) and
-  `--strict-mcp-config`.
-- **Isolation.** `--setting-sources project` kept user settings, hooks and
-  plugins out. The skill came from the project's `.claude/skills/artex`.
-- **Allowed tools.** Only the artex tools plus `Skill`, `Read` and
-  `ToolSearch`.
-
-| Check | Observed |
-|---|---|
-| Authentication | `artex` connected. With the revoked token: server failed, HTTP 400 `oauth error: unknown token` |
-| Tool and prompt discovery | 23 tools. The 4 prompts appear as slash commands; the model cannot call them |
-| Permitted read | `brain_status` named the profile "Claude Code (MCP)". `artex_task` on the task it created; `artex_tasks` listed only that task |
-| Denied request | `artex_task` and `artex_control` (pause) on a task without a grant: one-line refusals, recorded as denied in the audit log |
-| Token revocation | right after `token revoke`, a new session had no artex tools |
-| Serving | The model ran these calls in order: `artex_task_create` with `brain: "self"`; `brain_route` (planner, worker and main agent to the upstream); `brain_claim` on the goals session. It answered two turns with `brain_reply`: scope, constraint and goal tool calls, then a text reply that ended the turn. Last came `brain_release(to="upstream")`. The turn log shows both turns answered by `claude-code`. ARTEX's activity shows the three tool calls. The task finished `done` with its goal met |
-
-A second run on 2026-12-22 (Claude Code 2.1.356, `claude -p`, 126 s) did one
-whole job: it created a task with `brain: "self"` against the lab's target and
-answered all 10 turns (goals 2, planner 5, worker 3) until ARTEX marked the task
-`done` with its goal proven. No reply was refused and no lease was lost, with
-the lab's 45 s `lease_ttl`.
-
-Gaps, with workarounds:
+## Known gaps
 
 - **Prompts:** see Prompts: the model cannot use them.
 - **Revoked token:** the error looks like an OAuth problem. See Dropping
   out.
-- **`--setting-sources project`:** it also skips your user `model`
-  setting, so pass `--model` with it.

@@ -30,7 +30,7 @@ func (s *Server) artexEvents(ctx context.Context, req *mcp.CallToolRequest, in a
 		s.record(ctx, p.ID, "artex_events", in.Task, decAllow, outError)
 		return fail(err)
 	}
-	// Access may have been withdrawn during the wait (plan §6.12).
+	// Access may have been withdrawn during the wait.
 	if _, err := s.principal(req); err != nil {
 		s.record(ctx, p.ID, "artex_events", in.Task, decDeny, outDenied)
 		return fail(err)

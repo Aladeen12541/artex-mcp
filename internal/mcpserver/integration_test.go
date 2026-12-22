@@ -552,7 +552,7 @@ func TestTaskCreateRequiresPermission(t *testing.T) {
 }
 
 // TestTaskCreateProfileRule: explicit llm_profile_ids keep the profile rule
-// (plan §6.12) and, when allowed, reach ARTEX exactly as given.
+// and, when allowed, reach ARTEX exactly as given.
 func TestTaskCreateProfileRule(t *testing.T) {
 	cases := []struct {
 		name    string

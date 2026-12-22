@@ -8,7 +8,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// Instructions is the server instructions string (plan §6.12, doctrine §18).
+// Instructions is the server instructions string.
 // It states the three tool groups and the serving rules and points at the
 // prompts. A unit test asserts it stays within the 4,096-character MCP limit.
 const Instructions = `artex-mcp drives ARTEX (an autonomous pentest platform) and can serve as its LLM brain. Three tool groups:
@@ -33,7 +33,7 @@ LIMITS: wait_s is capped at 40 seconds. One result is capped (brain.view_chars):
 
 PROMPTS (playbooks): drive (dispatch a task), serve_session (serve one session), review (audit a run), new_task (create a task safely).`
 
-// registerPrompts registers the four playbook prompts (plan §6.12, doctrine §19.3).
+// registerPrompts registers the four playbook prompts.
 func (s *Server) registerPrompts(srv *mcp.Server) {
 	srv.AddPrompt(&mcp.Prompt{
 		Name:        "drive",

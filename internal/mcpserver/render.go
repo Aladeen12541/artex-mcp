@@ -23,7 +23,7 @@ func (s *Server) textf(format string, args ...any) (*mcp.CallToolResult, any, er
 }
 
 // fail returns a tool-level error (the SDK sets IsError and packs the message).
-// User mistakes become tool errors naming the next step (plan decision 2).
+// User mistakes become tool errors naming the next step.
 func fail(err error) (*mcp.CallToolResult, any, error) {
 	return nil, nil, err
 }

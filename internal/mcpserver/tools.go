@@ -6,9 +6,9 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// registerTools registers every plan §7 tool. artex_sql is registered only
+// registerTools registers every tool. artex_sql is registered only
 // when review.sql_enabled, and artex_transcript only when a transcripts
-// directory is configured (plan decision 2, §6.9); everything else is always
+// directory is configured; everything else is always
 // registered and authorized per call.
 func (s *Server) registerTools(srv *mcp.Server) {
 	s.tools = map[string]bool{}

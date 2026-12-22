@@ -11,7 +11,7 @@ import (
 	"artex-mcp/internal/oai"
 )
 
-// DefaultServingRules is a concise statement of doctrine §18's serving rules,
+// DefaultServingRules is a concise statement of the serving rules,
 // shown at the top of every brain_claim view. Callers may override it.
 const DefaultServingRules = `SERVING RULES — you are ARTEX's brain for this session:
 - You ARE the role described in the SYSTEM prompt below. Follow it exactly.

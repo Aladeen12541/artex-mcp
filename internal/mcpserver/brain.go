@@ -24,7 +24,7 @@ import (
 	"artex-mcp/internal/status"
 )
 
-// registerBrain registers the nine brain tools (plan §7.1).
+// registerBrain registers the nine brain tools.
 func (s *Server) registerBrain(srv *mcp.Server) {
 	addTool(s, srv, &mcp.Tool{Name: "brain_status", Description: descBrainStatus, Annotations: readOnly()}, s.brainStatus)
 	addTool(s, srv, &mcp.Tool{Name: "brain_route", Description: descBrainRoute, Annotations: idempotent()}, s.brainRoute)
@@ -585,7 +585,7 @@ func waitingLine(n int) string {
 }
 
 // renderRunning enriches a running result with waiting_on, matching ARTEX's
-// pending approval items to the tool calls in flight (plan decision 5). Once
+// pending approval items to the tool calls in flight. Once
 // no turn has come for a while it also checks in ARTEX that one still can.
 func (s *Server) renderRunning(ctx context.Context, p core.Principal, sessionID string, res broker.WaitResult) string {
 	id, task := session.Parse(sessionID), s.taskOfSession(ctx, sessionID)

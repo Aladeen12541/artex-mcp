@@ -22,7 +22,7 @@ import (
 	"artex-mcp/test/fakeagent"
 )
 
-// Regression (found by the artex-lab E2E suite): brain_reply's inferred input
+// Regression: brain_reply's inferred input
 // schema typed tool_calls[].arguments (json.RawMessage) as an array of bytes,
 // so the SDK refused every tool call whose arguments were a JSON object
 // before the handler ran. This drives the whole path with a real MCP client:

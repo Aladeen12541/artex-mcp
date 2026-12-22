@@ -113,7 +113,7 @@ func has(ss []string, s string) bool {
 }
 
 // The upstream receives the exact request bytes with only the model value
-// changed (plan §6.6: the request body goes through unchanged).
+// changed (the request body goes through unchanged).
 func TestPassthroughForwardsBodyBytes(t *testing.T) {
 	var got []byte
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

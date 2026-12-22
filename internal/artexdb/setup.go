@@ -23,7 +23,7 @@ import (
 	"artex-mcp/internal/config"
 )
 
-// Setup helpers (plan §6.13). They take an administrator DSN for ARTEX's
+// Setup helpers. They take an administrator DSN for ARTEX's
 // database (the database owner) and are used by `artex-mcp setup` only.
 
 // ErrUserExists is returned when an ARTEX user with the name exists

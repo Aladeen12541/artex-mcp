@@ -1,7 +1,6 @@
 # Unit checks on every push to main and on pull requests: module
-# verification, gofmt, go vet (with and without the e2e tag), the race-enabled
-# unit tests and the static build. The integration tests (a Postgres DSN) and
-# the end-to-end suite (artex-lab) run locally; see the README's Testing section.
+# verification, gofmt, go vet, the race-enabled unit tests and the static
+# build. The integration tests need a Postgres DSN and run locally.
 name: ci
 
 on:

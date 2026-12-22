@@ -17,7 +17,7 @@ const (
 	decDeny  = "deny"
 )
 
-// Enumerated outcome codes (plan §6.8: never free text).
+// Enumerated outcome codes (never free text).
 const (
 	outOK          = "ok"
 	outDenied      = "denied"
@@ -37,7 +37,7 @@ const (
 var errAuth = errors.New("authentication required: the token is unknown or was revoked; reconnect with a valid token")
 
 // principal re-resolves the caller from the verified TokenInfo on every call,
-// so a revocation takes effect immediately (plan decision 1).
+// so a revocation takes effect immediately.
 func (s *Server) principal(req *mcp.CallToolRequest) (core.Principal, error) {
 	if req == nil || req.Extra == nil || req.Extra.TokenInfo == nil || req.Extra.TokenInfo.UserID == "" {
 		return core.Principal{}, errAuth

@@ -328,7 +328,7 @@ func TestViewsFitResultCap(t *testing.T) {
 	h := &harness{b: b, p: p, ctx: ctx}
 	const sess = "exp12-worker-i41"
 
-	msgs := []oai.Message{msg("system", strings.Repeat("doctrine line\n", 2000)), msg("user", "start")}
+	msgs := []oai.Message{msg("system", strings.Repeat("rule line\n", 2000)), msg("user", "start")}
 	for i := 0; i < 50; i++ {
 		id := fmt.Sprintf("call_%02d", i)
 		msgs = append(msgs, asstCall(id), toolRes(id, strings.Repeat("o", 4000)))
@@ -369,7 +369,7 @@ func TestViewsFitResultCap(t *testing.T) {
 	}
 }
 
-// Regression (plan §6.3 "Expiry"; found while building the e2e suite): when an
+// Regression: when an
 // agent claims a turn and then goes silent, its lease expires and the turn
 // goes back to the queue; if no agent claims it again within attach_timeout,
 // on_absent applies. Before the fix such a turn waited for ever on keep-alives

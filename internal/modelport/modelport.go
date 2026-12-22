@@ -1,10 +1,9 @@
 // Package modelport serves ARTEX's OpenAI-compatible "model port":
 // POST /v1/chat/completions and GET /v1/models. It checks the model-port bearer
-// key, resolves each request to a route (BUILD-SPEC §6.1–6.2), and either passes
+// key, resolves each request to a route, and either passes
 // the request through to the upstream provider, answers a connection test
 // locally, or registers an agent turn with the broker and streams the agent's
-// reply with the header-commit policy of plan §6.2. Part C wires config into
-// Options.
+// reply with the header-commit policy.
 package modelport
 
 import (
@@ -193,7 +192,7 @@ type decision struct {
 	reason    string // kFail503: the error message ("" = no agent for the task and role)
 }
 
-// decide resolves a request to a route (BUILD-SPEC §6.1-6.2). An agent route
+// decide resolves a request to a route. An agent route
 // needs a task: an agent model on a session that is not bound to a task
 // (conv-…, a missing or unrecognised X-Artex-Session) is refused with 503,
 // like an exp<E>-… session whose task cannot be resolved, and so is an

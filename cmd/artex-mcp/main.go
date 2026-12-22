@@ -210,7 +210,7 @@ func serveUntil(ctx context.Context, log *slog.Logger, ports ...port) error {
 }
 
 // buildServeStack wires config → turnlog → auth → ARTEX API → read-only DB →
-// broker → model port → MCP server (plan §9.1).
+// broker → model port → MCP server.
 func buildServeStack(ctx context.Context, cfg *config.Config, log *slog.Logger) (*serveStack, error) {
 	st := &serveStack{cfg: cfg, log: log}
 

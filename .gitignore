@@ -1,6 +1,6 @@
-# Lab-only secrets written by lab/artex-lab.sh (never commit)
-lab/.env
-lab/.env.*
+# Local secrets (never commit)
+.env
+.env.*
 
 # Build output (make build)
 /bin/

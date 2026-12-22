@@ -14,8 +14,8 @@ import (
 	"artex-mcp/internal/core"
 )
 
-// planExample is the configuration example of implementation plan §5.
-const planExample = `
+// fullExample is a complete configuration.
+const fullExample = `
 listen:
   model: ":8790"
   mcp: ":8795"
@@ -64,7 +64,7 @@ func env(m map[string]string) func(string) (string, bool) {
 }
 
 func TestParsePlanExample(t *testing.T) {
-	c, err := Parse([]byte(planExample), env(map[string]string{
+	c, err := Parse([]byte(fullExample), env(map[string]string{
 		"ARTEX_MCP_PASSWORD": "pw-123", "MODEL_PORT_KEY": "mk", "LAB_DUMMY_KEY": "uk", "ARTEX_MCP_RO_DSN": "postgres://x",
 	}))
 	if err != nil {

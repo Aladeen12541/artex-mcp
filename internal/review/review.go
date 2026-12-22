@@ -1,5 +1,5 @@
-// Package review computes artex_review: the doctrine §19.2 checklist over the
-// data ARTEX recorded for a task (implementation plan §6.8, decision 8). Each
+// Package review computes artex_review: a checklist over the
+// data ARTEX recorded for a task. Each
 // check is a pass, warn, fail or skip with the node or item ids that back it,
 // so an agent can drill down with artex_node, artex_activity or artex_findings.
 //

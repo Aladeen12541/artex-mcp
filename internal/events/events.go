@@ -1,4 +1,4 @@
-// Package events implements artex_events (implementation plan §6.11): a
+// Package events implements artex_events: a
 // long-poll over a task's committed activity rows and sampled intent/task
 // state, behind an opaque, tamper-proof cursor.
 //
@@ -8,7 +8,7 @@
 // cursor that fails its HMAC, or names another principal or task, is rejected
 // with a resync result rather than trusted. The two delivery guarantees are
 // reported separately and a failed poll is never presented as an empty
-// interval (plan §6.11).
+// interval.
 package events
 
 import (
@@ -75,7 +75,7 @@ type TaskState struct {
 }
 
 // Source reads activity and sampled state for a task. Implementations wrap the
-// ARTEX API or the read-only database (plan §6.11).
+// ARTEX API or the read-only database.
 type Source interface {
 	// Name identifies the source for the observation note, e.g. "ARTEX API".
 	Name() string
@@ -147,7 +147,7 @@ func New(o Options) *Engine {
 	return e
 }
 
-// cursor is the decoded cursor payload (plan §6.11).
+// cursor is the decoded cursor payload.
 type cursor struct {
 	P    string `json:"p"`    // principal id
 	T    int64  `json:"t"`    // task id

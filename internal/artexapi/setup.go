@@ -9,7 +9,7 @@ import (
 	"artex-mcp/internal/config"
 )
 
-// Setup is the setup-only ARTEX client (plan §6.13): it manages LLM profiles
+// Setup is the setup-only ARTEX client: it manages LLM profiles
 // and nothing else. Its allowlist is separate from the runtime one, so the
 // server can never create or delete profiles.
 type Setup struct{ c *conn }
