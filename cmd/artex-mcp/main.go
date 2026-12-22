@@ -181,10 +181,12 @@ func serveUntil(ctx context.Context, log *slog.Logger, ports ...port) error {
 		}()
 	}
 	var failed error
+	returned := 0 // Serve calls that have returned
 	select {
 	case <-ctx.Done():
 		log.Info("shutting down")
 	case failed = <-errc:
+		returned++
 		log.Error("listener failed; shutting down", "err", failed)
 	}
 	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownGrace)
@@ -193,6 +195,16 @@ func serveUntil(ctx context.Context, log *slog.Logger, ports ...port) error {
 		if err := srv.Shutdown(sctx); err != nil {
 			log.Warn("shutdown", "port", ports[i].name, "err", err)
 		}
+	}
+	// Shutdown closes only the listeners its Serve call has already taken
+	// over, and a port that failed at once can stop the others before their
+	// goroutines reach Serve. Close every listener here, so that no port
+	// accepts once serveUntil returns, and wait for every Serve to return.
+	for _, p := range ports {
+		_ = p.ln.Close()
+	}
+	for ; returned < len(ports); returned++ {
+		<-errc
 	}
 	return failed
 }
