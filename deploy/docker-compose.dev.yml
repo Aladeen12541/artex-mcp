@@ -1,0 +1,165 @@
+# Lab overlay for the ARTEX stack inside artex-lab (implementation plan §3.1).
+#
+# Used only on the lab's own Docker daemon, on top of ARTEX's docker-compose.yml.
+# `lab/artex-lab.sh sync` copies it to /lab/artex/docker-compose.lab.yml and
+# writes /lab/artex/.env with COMPOSE_PROJECT_NAME=lab and
+# COMPOSE_FILE=docker-compose.yml:docker-compose.lab.yml, so inside the lab
+# `docker compose ...` in /lab/artex always uses both files.
+#
+# What it changes:
+# - artex publishes 8787 only, on every address of the lab's network namespace:
+#   the lab container maps host 127.0.0.1:8797 to it, and the lab's seal
+#   (lab/lab-init.sh) accepts new inbound connections from the host side of
+#   the bridge only. The recording proxy (8788) and Postgres are not published.
+# - The sandbox stays on: ARTEX_SANDBOX=required on the panel, fixed here. The
+#   runner's worker filesystem policy defaults to ARTEX_LANDLOCK=required, so a
+#   worker that cannot apply Landlock refuses the command (exit 126) instead of
+#   running it unconfined. The ARTEX default is "enforce"; set ARTEX_LANDLOCK in
+#   lab/.env to change it ("off" is refused by artex-lab.sh).
+# - The panel may call artex-mcp's model port and, for the direct lab
+#   profile the end-to-end tests fail over to, the lab upstream:
+#   ARTEX_LLM_PRIVATE_ENDPOINTS defaults to artex-mcp:8790,labupstream:8080
+#   (artex-lab.sh writes it to the stack's .env; ARTEX_LLM_PRIVATE_ENDPOINTS
+#   in lab/.env replaces it).
+#
+# artex-mcp (profile "mcp", started on demand; see lab/README.md):
+# - artex-mcp is built from the copy of this repository that sync puts in
+#   /lab/artex-mcp. It joins the stack's default network; its model port
+#   (8790) is not published, its MCP port is published on 8795 inside the lab,
+#   which the lab container maps to host 127.0.0.1:8795. Configuration comes
+#   from /lab/mcp/config (read-only), secrets from the env file `setup apply`
+#   writes to /lab/mcp/state.
+# - labupstream is the offline upstream behind the "Upstream (via MCP)"
+#   profile and the compactor/btw roles. It answers "ok", or, for the
+#   requests its scripts recognise (ARTEX's goals, planner and worker tool
+#   sets), plays those roles against the lab target (test/labupstream).
+# - labtarget (lab/target) is the only pentest target: a tiny HTTP service on
+#   its own network "labtarget" at 10.231.0.10:8080, with nothing else on it.
+#   That network's gateway mode is nat-unprotected, so a task's egress proxy
+#   (on egress-net) can route to it; the proxy still denies 10.0.0.0/8 unless
+#   the task's scope holds 10.231.0.10, which the end-to-end tests add per
+#   task (POST /api/tasks/{id}/scope). Workers on their internal task
+#   networks have no route to it except through their proxy.
+# - artex-mcp-admin (profile "mcp-admin") runs the `token` and `setup`
+#   commands (`lab/artex-lab.sh mcp ...`).
+# All four run as UID 65532 with a read-only root filesystem, no
+# capabilities and no privilege escalation.
+services:
+  artex:
+    ports: !override
+      - "0.0.0.0:8787:8787"
+    environment:
+      ARTEX_SANDBOX: required
+      ARTEX_LLM_PRIVATE_ENDPOINTS: ${ARTEX_LLM_PRIVATE_ENDPOINTS:-artex-mcp:8790,labupstream:8080}
+
+  artex-runner:
+    environment:
+      ARTEX_LANDLOCK: ${ARTEX_LANDLOCK:-required}
+
+  artex-mcp:
+    build:
+      context: /lab/artex-mcp
+      target: artex-mcp
+    image: artex-mcp:lab
+    profiles:
+      - mcp
+    command: ["serve", "--config", "/config/config.yaml"]
+    restart: unless-stopped
+    depends_on:
+      - artex
+      - labupstream
+    networks:
+      - default
+    ports:
+      - "0.0.0.0:8795:8795"
+    env_file:
+      - path: /lab/mcp/state/artex-mcp.env
+        required: false
+    volumes:
+      - /lab/mcp/config:/config:ro
+      - artex-mcp-data:/data
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    user: "65532:65532"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - "no-new-privileges:true"
+
+  labupstream:
+    build:
+      context: /lab/artex-mcp
+      target: labupstream
+    image: artex-mcp-labupstream:lab
+    profiles:
+      - mcp
+    command: ["-listen", ":8080", "-target", "http://10.231.0.10:8080/"]
+    networks:
+      - default
+    user: "65532:65532"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - "no-new-privileges:true"
+
+  labtarget:
+    build:
+      context: /lab/artex-mcp
+      target: labtarget
+    image: artex-mcp-labtarget:lab
+    profiles:
+      - mcp
+    command: ["-listen", ":8080"]
+    restart: unless-stopped
+    networks:
+      labtarget:
+        ipv4_address: 10.231.0.10
+    healthcheck:
+      test: ["CMD", "/labtarget", "-probe", "http://127.0.0.1:8080/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+    user: "65532:65532"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - "no-new-privileges:true"
+
+  artex-mcp-admin:
+    image: artex-mcp:lab
+    profiles:
+      - mcp-admin
+    entrypoint: ["/artex-mcp"]
+    command: ["help"]
+    networks:
+      - default
+    environment:
+      ARTEX_MCP_ADMIN_DSN: host=postgres port=5432 user=${POSTGRES_USER:-artex} password='${POSTGRES_PASSWORD:-}' dbname=${POSTGRES_DB:-artex} sslmode=disable
+      ARTEX_ADMIN_PASSWORD: ${ARTEX_ADMIN_PASSWORD:-}
+    volumes:
+      - /lab/mcp/config:/config
+      - /lab/mcp/state:/state
+      - artex-mcp-data:/data
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    user: "65532:65532"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - "no-new-privileges:true"
+
+volumes:
+  artex-mcp-data:
+
+networks:
+  labtarget:
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: nat-unprotected
+    ipam:
+      config:
+        - subnet: 10.231.0.0/24

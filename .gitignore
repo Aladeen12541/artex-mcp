@@ -1,0 +1,7 @@
+# Lab-only secrets written by lab/artex-lab.sh (never commit)
+lab/.env
+lab/.env.*
+
+# Build output (make build)
+/bin/
+/artex-mcp

@@ -1,0 +1,136 @@
+# artex-mcp configuration: every key with its default.
+#
+# Only the upstream block differs from the defaults: base_url and model have
+# none, and api_key_env names a key. Everything else can be left out; a key
+# that is present but misspelled is an error, so a typo never falls back to a
+# default silently.
+#
+# Durations take a unit: "15s", "4m", "1h30m", or whole days such as "30d".
+# Secrets are never written here: the *_env keys name environment variables,
+# and `artex-mcp setup apply` writes the generated ones to its env file
+# (artex-mcp.env in the setup state directory).
+
+listen:
+  # The OpenAI-compatible model port. Only ARTEX calls it (its LLM profiles
+  # point at http://artex-mcp:8790/v1). Never publish it.
+  model: ":8790"
+  # The MCP port for agents (POST /mcp), plus GET /status and /status.json.
+  # Publish it on host loopback only (127.0.0.1:8795).
+  mcp: ":8795"
+
+artex:
+  # The ARTEX panel, as artex-mcp reaches it: scheme, host and port, no path.
+  url: http://artex:8787
+  # ARTEX account artex-mcp logs in as. `setup apply` creates it.
+  username: artex-mcp
+  # Environment variable holding that account's password (setup generates it).
+  password_env: ARTEX_MCP_PASSWORD
+  # Environment variable holding the read-only Postgres DSN (role
+  # artex_brain_ro, views in schema brain_ro). Set it to "" to run without the
+  # database: setup then skips the role, and artex_graph, artex_node and parts
+  # of artex_task and artex_events have less to show.
+  ro_dsn_env: ARTEX_MCP_RO_DSN
+  # Absolute path of ARTEX's Norma transcripts, mounted read-only. "" keeps the
+  # artex_transcript tool off. The deployment files do not mount them.
+  transcripts_dir: ""
+
+# The one upstream provider (OpenAI-compatible). Turns that are not routed to
+# an agent go here: the "DeepSeek (via MCP)" profile, the compactor and btw
+# roles by default, and on_absent: upstream.
+upstream:
+  # Required. Base URL without /chat/completions; no credentials or query.
+  base_url: https://api.deepseek.com/v1
+  # Required. The provider's model name; artex-mcp puts it in every request
+  # it forwards.
+  model: deepseek-chat
+  # Environment variable holding the provider's API key (in the deployment:
+  # upstream.env). The default, "", means the upstream takes no key.
+  api_key_env: UPSTREAM_API_KEY
+
+model_port:
+  # Environment variable holding the key ARTEX's profiles send to the model
+  # port (setup generates it and stores it in the profiles it creates).
+  api_key_env: MODEL_PORT_KEY
+  # Keep-alive comment interval on a held stream. Must stay below ARTEX's 3m
+  # stream idle timeout.
+  keepalive: 15s
+  # How long a turn may wait for an agent before the response headers are
+  # sent (on_absent: wait). Must stay below ARTEX's 5m header timeout.
+  header_deadline: 4m
+
+routing:
+  # A turn goes straight to on_absent when no agent that may serve it has
+  # polled brain_next within this window.
+  attach_window: 90s
+  # How long a turn waits for an attached agent to claim it before on_absent
+  # applies. Must be below model_port.header_deadline.
+  attach_timeout: 120s
+  # What happens to an agent turn nobody serves:
+  #   fail     - 503 agent_unavailable; ARTEX retries, then fails over to the
+  #              next profile in the task's chain
+  #   upstream - the configured upstream answers it
+  #   wait     - hold the turn until an agent claims it; at
+  #              model_port.header_deadline the response starts and
+  #              keep-alives hold it open
+  # brain_route can override it per task.
+  on_absent: fail
+  # Which roles a profile with model agent or agent:<label> may send to an
+  # agent; a role set to upstream goes to the upstream even then.
+  agent_roles:
+    goals: agent
+    planner: agent
+    worker: agent
+    mainagent: agent
+    compactor: upstream
+    btw: upstream
+
+brain:
+  # A session lease lasts this long and every brain call of the holder renews
+  # it (10s to 24h).
+  lease_ttl: 5m
+  # Upper bound for wait_s on brain_next, brain_reply, brain_wait and
+  # artex_events (at most 40s, to stay inside client tool timeouts).
+  max_wait: 40s
+  # Characters per view page (1000 to 1000000); brain_read pages the rest.
+  view_chars: 20000
+  # When ARTEX drops a turn's connection, the turn stays open this long for a
+  # retry before it is cancelled (at most 5m).
+  orphan_grace: 20s
+
+# Operator actions that stay refused unless enabled here. The caller also
+# needs operator access on the task.
+operate:
+  # Let artex_task_create send turbo: true (auto-approves ARTEX approvals).
+  allow_turbo: false
+  # Let artex_finding set a finding's status.
+  allow_finding_status: false
+  # Let artex_goal waive or delete goals (a waived goal counts as settled
+  # without proof).
+  allow_goal_waive_delete: false
+
+review:
+  # artex_sql: read-only SQL over the brain_ro views. Keep it off: the views
+  # span every task, so it cannot keep a caller to its own tasks.
+  sql_enabled: false
+
+mcp:
+  # Browser origins ("scheme://host[:port]") allowed to call the MCP port.
+  # Any other Origin header gets 403; requests without one (CLI agents) are
+  # not affected.
+  allowed_origins: []
+
+turnlog:
+  # SQLite audit store (turn and decision metadata, automatic grants). Its
+  # directory must be owned by the artex-mcp user, mode 0700.
+  path: /data/turnlog.db
+  # Records older than this are deleted (1h to 36500d).
+  retention: 30d
+
+# Agent tokens (SHA-256 digests only), managed with `artex-mcp token`. Mount
+# its directory, not the file: token commands replace the file, and the
+# server reloads it.
+tokens_file: /config/tokens.yaml
+
+# debug | info | warn | error. Logs never contain bodies, tool arguments or
+# credentials.
+log_level: info

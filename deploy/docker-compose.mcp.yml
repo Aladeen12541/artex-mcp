@@ -1,0 +1,100 @@
+# Adds artex-mcp to an ARTEX stack. Use it from the ARTEX checkout, on top of
+# ARTEX's docker-compose.yml, as root (docker compose itself reads the env
+# files, which only their owners may read):
+#
+#   export ARTEX_MCP_HOME=/srv/artex-mcp   # holds config/, state/ and upstream.env
+#   export COMPOSE_FILE=docker-compose.yml:/path/to/artex-mcp/deploy/docker-compose.mcp.yml
+#   docker compose up -d artex-mcp
+#
+# README.md ("Deploy next to ARTEX") has the full sequence: image, directories,
+# tokens, setup.
+#
+# What it adds:
+# - artex-mcp: joins the stack's default network next to the ARTEX panel. The
+#   model port (8790) is not published: only containers on that network reach
+#   it, and ARTEX is the one that calls it (task sandboxes run on their own
+#   networks). The MCP port is published on host loopback only.
+# - artex-mcp-admin (profile "admin"): the same image for the `token` and
+#   `setup` commands, with the config and state directories writable.
+# - ARTEX_LLM_PRIVATE_ENDPOINTS=artex-mcp:8790 on the ARTEX panel, unless
+#   ARTEX's .env sets the variable (then its comma-separated list must include
+#   artex-mcp:8790): ARTEX checks every model URL, when a profile is saved and
+#   on every call, and accepts a private address only for a listed host:port.
+#
+# Both containers run as UID 65532 with a read-only root filesystem, no
+# capabilities and no privilege escalation. The server can write only to the
+# turn log volume (/data, owner-only) and a small /tmp; the admin container
+# also writes config/ (tokens) and state/ (setup). ARTEX's transcripts are not
+# mounted, so artex_transcript stays off.
+
+services:
+  artex:
+    environment:
+      ARTEX_LLM_PRIVATE_ENDPOINTS: ${ARTEX_LLM_PRIVATE_ENDPOINTS:-artex-mcp:8790}
+
+  artex-mcp:
+    image: ${ARTEX_MCP_IMAGE:-artex-mcp:local}
+    command: ["serve", "--config", "/config/config.yaml"]
+    restart: unless-stopped
+    depends_on:
+      - artex
+    networks:
+      - default
+    ports:
+      - "127.0.0.1:8795:8795"
+    env_file:
+      # Written by `setup apply`: the service password, the model-port key and
+      # the read-only DSN. Not required, so the stack's other commands work
+      # before setup has run; artex-mcp itself refuses to start without it and
+      # names the missing variables.
+      - path: ${ARTEX_MCP_HOME:?set ARTEX_MCP_HOME}/state/artex-mcp.env
+        required: false
+      # Yours: the upstream provider's key, under the name config.yaml gives in
+      # upstream.api_key_env. Leave it out if the upstream takes no key.
+      - path: ${ARTEX_MCP_HOME}/upstream.env
+        required: false
+    volumes:
+      # The directory, not the files: tokens.yaml is replaced atomically on
+      # every `token` change and artex-mcp reloads it.
+      - ${ARTEX_MCP_HOME}/config:/config:ro
+      - artex-mcp-data:/data
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    user: "65532:65532"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - "no-new-privileges:true"
+    stop_grace_period: 30s
+
+  artex-mcp-admin:
+    image: ${ARTEX_MCP_IMAGE:-artex-mcp:local}
+    profiles:
+      - admin
+    entrypoint: ["/artex-mcp"]
+    command: ["help"]
+    networks:
+      - default
+    environment:
+      # For `setup`: ARTEX's database owner, from ARTEX's .env. A password with
+      # ' or \ in it does not fit here: set the DSN by hand.
+      ARTEX_MCP_ADMIN_DSN: host=postgres port=5432 user=${POSTGRES_USER:-artex} password='${POSTGRES_PASSWORD:-}' dbname=${POSTGRES_DB:-artex} sslmode=disable
+      # For `setup`: the password of the ARTEX account given with --admin-user,
+      # from the shell that runs compose. Never stored.
+      ARTEX_ADMIN_PASSWORD: ${ARTEX_ADMIN_PASSWORD:-}
+    volumes:
+      - ${ARTEX_MCP_HOME:?set ARTEX_MCP_HOME}/config:/config
+      - ${ARTEX_MCP_HOME}/state:/state
+      - artex-mcp-data:/data
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    user: "65532:65532"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - "no-new-privileges:true"
+
+volumes:
+  artex-mcp-data:
