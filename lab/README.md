@@ -3,9 +3,9 @@
 `artex-lab` is one Docker-in-Docker container on the host. A full ARTEX stack
 (panel, sandbox runner, Postgres, and the per-task worker and egress proxy
 containers) runs inside it on **the lab's own Docker daemon**. Nothing in the
-lab can see or touch the other stacks on this machine (`artex-artex-1`,
-and those of other projects), and their runners cannot see
-the lab's containers. This is the environment of implementation plan §3.1.
+lab can see or touch the other stacks on the same host (another ARTEX stack
+among them), and their runners cannot see the lab's containers. This is the
+environment of implementation plan §3.1.
 artex-mcp and a fake upstream run on the same daemon, next to the panel
 ("artex-mcp in the lab" below).
 
@@ -56,7 +56,7 @@ environment; the last four apply when `create` makes the container.
 |---|---|
 | `lab/artex-lab.sh` | The controller. Runs on the host. |
 | `lab/lab-init.sh` | Entry point of the lab container: applies the network seal, then starts the stock DinD entrypoint with a unix-socket-only dockerd. |
-| `lab/.env` | Lab-only secrets: `POSTGRES_PASSWORD`, `ARTEX_RUNNER_TOKEN`, `ARTEX_ADMIN_PASSWORD`. Mode 600, git-ignored, never printed. Optional settings: `ARTEX_LANDLOCK` (`required` or `enforce`), `ARTEX_LLM_PRIVATE_ENDPOINTS` (default `artex-mcp:8790`). |
+| `lab/.env` | Lab-only secrets: `POSTGRES_PASSWORD`, `ARTEX_RUNNER_TOKEN`, `ARTEX_ADMIN_PASSWORD`. Mode 600, git-ignored, never printed. Optional settings: `ARTEX_LANDLOCK` (`required` or `enforce`), `ARTEX_LLM_PRIVATE_ENDPOINTS` (default `artex-mcp:8790,labupstream:8080`). |
 | `lab/mcp-config.yaml` | artex-mcp's configuration in the lab: ARTEX at `http://artex:8787`, the fake upstream, defaults for the rest. `sync` installs it. |
 | `deploy/docker-compose.dev.yml` | The lab overlay for ARTEX's `docker-compose.yml`, copied into the lab as `docker-compose.lab.yml`. It also defines `artex-mcp`, `labupstream` (profile `mcp`) and `artex-mcp-admin` (profile `mcp-admin`). |
 
@@ -73,8 +73,9 @@ Inside the lab, `/lab/artex/.env` sets `COMPOSE_PROJECT_NAME=lab` and
 `artex-worker:local` and `artex-egress-proxy:local`, and its runner adopts or
 force-removes containers by name (`artex-worker-<id>`) and label
 (`artex.managed_by=artex-runner`) (plan §3). In the lab all of that happens on
-the inner daemon: the host's images (`artex:local` of `artex-artex-1`), its
-`egress-net` and other projects' sandboxes are not visible from it. The probe checks
+the inner daemon: the host's own images (such as the `artex:local` of another
+ARTEX stack on the same host), its `egress-net` and other projects' sandbox
+containers are not visible from it. The probe checks
 that no `artex-worker-*`/`artex-egress-*` container of the probe appears on the
 host daemon.
 
@@ -110,9 +111,8 @@ before dockerd starts on every lab start; dockerd never manages that table):
 
 - inbound: a new connection on the host-bridge interface is accepted only from
   the bridge gateway (`172.17.0.1`), where the host's port mappings come from.
-  New connections from other containers on the host's default bridge (there is one
-  today) are dropped (rule in place; not tested with traffic, see
-  "Verified").
+  New connections from other containers on the host's default bridge are
+  dropped (rule in place; not tested with traffic, see "Verified").
 - outbound: a new connection from the lab or anything in it may only go to
   public addresses. The host itself, its other Docker networks, the LAN, the
   tailnet (`100.64.0.0/10`, which includes MagicDNS) and the other private and
@@ -149,10 +149,13 @@ and 3 CPUs, so builds and tasks cannot take all of the host's memory or CPU.
 
 artex-mcp joins the lab's stack on the default network, next to the panel.
 The panel reaches its model port as `artex-mcp:8790` (the stack's `.env` sets
-`ARTEX_LLM_PRIVATE_ENDPOINTS=artex-mcp:8790`, which ARTEX requires for a
-private model URL); agents on the host reach its MCP port at
-`http://127.0.0.1:8795/mcp`. The upstream is `labupstream`, which answers every
-completion with "ok", so nothing leaves the lab. Setup creates the service
+`ARTEX_LLM_PRIVATE_ENDPOINTS=artex-mcp:8790,labupstream:8080`, which ARTEX
+requires for a private model URL; `labupstream:8080` is for the direct profile
+that E5 fails over to); agents on the host reach its MCP port at
+`http://127.0.0.1:8795/mcp`. The upstream is `labupstream`, an offline
+OpenAI-compatible server. It runs with `-target`, so ARTEX's goals, planner and
+worker turns follow a script that runs the task against the lab target, and
+every other completion gets "ok". Nothing leaves the lab. Setup creates the service
 user, the read-only role, the profiles "<Label> (MCP)" and "Upstream (via
 MCP)", and writes the secrets to `/lab/mcp/state/artex-mcp.env`.
 
@@ -260,7 +263,7 @@ snapshot is there.
 It does not run an agent: a real `Bash` call from a model needs an LLM or the
 fake upstream (plan Phase 0, item 6).
 
-Two Landlock checks would pass for the wrong reason if the image simply
+Two Landlock checks would pass for the wrong reason if the image itself
 forbade them, so this control was run once: the same worker image, user,
 read-only root and `cap_drop ALL`, but started without ARTEX's exec wrapper
 (so without Landlock), can write `/dev/shm` and list `/boot`. In the probe,

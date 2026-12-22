@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 540" width="1000" height="540" role="img" aria-labelledby="title desc">
+<title id="title">How artex-mcp routes one model call</title>
+<desc id="desc">A model call from ARTEX reaches a switch that picks a route. The first match wins: ARTEX's connection test (answered by artex-mcp itself on an agent model, sent to the upstream otherwise), a session pinned to the upstream, a brain_route override for the task and role, a profile model that is not an agent model (upstream), an agent model on a session not bound to a task (HTTP 503), a role set to upstream in routing.agent_roles; otherwise the profile's agent route. On an agent route the turn is queued for brain_next and the agent that claims it answers with brain_reply. When no agent is attached within attach_window, or none claims the turn within attach_timeout, on_absent decides: fail returns 503 agent_unavailable if the response has not started and cuts the open stream if it has (ARTEX moves the task to its next profile only after 3 failed calls in a row on one profile), upstream sends the turn to the upstream provider, wait keeps holding it. On the upstream route the call goes to the upstream provider and its response is copied back as is.</desc>
+<style>
+.s{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif}
+.m{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.b{font-weight:700}
+</style>
+<rect x="1.5" y="1.5" width="997" height="537" rx="24" fill="#0f1a2b" stroke="#2c3d57" stroke-width="3"/>
+<defs>
+<marker id="ah-teal" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#2dd4bf"/></marker>
+<marker id="ah-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#f5b942"/></marker>
+<marker id="ah-sky" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#60a5fa"/></marker>
+<marker id="ah-line" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#6b809b"/></marker>
+<marker id="ah-text2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#bccada"/></marker>
+</defs>
+<text x="28" y="46" class="s b" font-size="21" fill="#eaf0f7">How one model call is routed</text>
+<text x="28" y="70" class="s" font-size="14" fill="#93a6bd">route: which side answers.  on_absent: what happens when no agent does.</text>
+<rect x="24" y="186" width="172" height="118" rx="12" fill="#30260f" stroke="#f5b942" stroke-width="2"/>
+<text x="38" y="214" class="s b" font-size="17" fill="#f5b942">ARTEX</text>
+<text x="38" y="238" class="s" font-size="14" fill="#eaf0f7">model call</text>
+<text x="38" y="262" class="m" font-size="13" fill="#bccada">X-Artex-Session</text>
+<text x="38" y="283" class="m" font-size="13" fill="#93a6bd">exp&lt;E&gt;-&lt;role&gt;</text>
+<path d="M198 245 H231" fill="none" stroke="#f5b942" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#ah-amber)"/>
+<circle cx="252" cy="245" r="18" fill="#0f1a2b" stroke="#eaf0f7" stroke-width="4"/>
+<text x="280" y="250" class="s b" font-size="14" fill="#eaf0f7">route</text>
+<path d="M252 225 V143.0 Q252 129.0 266 129.0 H327" fill="none" stroke="#2dd4bf" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#ah-teal)"/>
+<rect x="330" y="96" width="196" height="66" rx="12" fill="#0f2e30" stroke="#2dd4bf" stroke-width="2"/>
+<text x="344" y="124" class="m b" font-size="15" fill="#2dd4bf">agent:&lt;label&gt;</text>
+<text x="344" y="146" class="s" font-size="13" fill="#bccada">or agent (any eligible)</text>
+<path d="M528 129.0 H575" fill="none" stroke="#2dd4bf" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#ah-teal)"/>
+<rect x="578" y="96" width="170" height="66" rx="12" fill="#16243a" stroke="#34485f" stroke-width="2"/>
+<text x="592" y="124" class="s b" font-size="15" fill="#eaf0f7">queued</text>
+<text x="592" y="146" class="s" font-size="13" fill="#bccada">listed by brain_next</text>
+<path d="M750 129.0 H803" fill="none" stroke="#2dd4bf" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#ah-teal)"/>
+<text x="777.0" y="119.0" class="s" font-size="13" fill="#bccada" text-anchor="middle">claimed</text>
+<rect x="806" y="96" width="170" height="66" rx="12" fill="#0f2e30" stroke="#2dd4bf" stroke-width="2"/>
+<text x="820" y="124" class="s b" font-size="15" fill="#2dd4bf">agent answers</text>
+<text x="820" y="146" class="s" font-size="13" fill="#bccada">brain_reply → ARTEX</text>
+<path d="M618 164 V249" fill="none" stroke="#bccada" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6 5" marker-end="url(#ah-text2)"/>
+<text x="632" y="194" class="s" font-size="13" fill="#bccada">no agent attached within attach_window,</text>
+<text x="632" y="213" class="s" font-size="13" fill="#bccada">or no claim within attach_timeout</text>
+<rect x="578" y="252" width="398" height="150" rx="12" fill="#16243a" stroke="#34485f" stroke-width="2"/>
+<text x="594" y="280" class="m b" font-size="15" fill="#eaf0f7">on_absent</text>
+<text x="960" y="279" class="s" font-size="13" fill="#93a6bd" text-anchor="end">per task: brain_route</text>
+<text x="594" y="310" class="m b" font-size="13" fill="#f5b942">fail</text>
+<text x="684" y="310" class="s" font-size="13" fill="#bccada">503 agent_unavailable to ARTEX</text>
+<text x="594" y="356" class="m b" font-size="13" fill="#60a5fa">upstream</text>
+<text x="684" y="356" class="s" font-size="13" fill="#bccada">the upstream provider answers</text>
+<text x="594" y="383" class="m b" font-size="13" fill="#2dd4bf">wait</text>
+<text x="684" y="383" class="s" font-size="13" fill="#bccada">keep holding until an agent claims it</text>
+<text x="684" y="329" class="s" font-size="12.5" fill="#93a6bd">if the response had started: stream cut</text>
+<path d="M252 265 V467.0 Q252 481.0 266 481.0 H697" fill="none" stroke="#60a5fa" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#ah-sky)"/>
+<text x="282" y="471.0" class="m b" font-size="13" fill="#60a5fa">upstream</text>
+<rect x="700" y="446" width="276" height="70" rx="12" fill="#132a49" stroke="#60a5fa" stroke-width="2"/>
+<text x="716" y="474" class="s b" font-size="15" fill="#60a5fa">upstream provider</text>
+<text x="716" y="496" class="s" font-size="13" fill="#bccada">response copied back as is</text>
+<path d="M908 404 V443" fill="none" stroke="#60a5fa" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6 5" marker-end="url(#ah-sky)"/>
+<rect x="270" y="252" width="290" height="190" rx="12" fill="#16243a" stroke="#34485f" stroke-width="2" stroke-dasharray="5 4"/>
+<text x="284" y="276" class="s b" font-size="13" fill="#eaf0f7">first match wins</text>
+<text x="284" y="301" class="s" font-size="12.5" fill="#bccada">1  connection test</text>
+<text x="546" y="301" class="m" font-size="12.5" fill="#eaf0f7" text-anchor="end">local/upstream</text>
+<text x="284" y="322" class="s" font-size="12.5" fill="#bccada">2  pinned session</text>
+<text x="546" y="322" class="m" font-size="12.5" fill="#60a5fa" text-anchor="end">upstream</text>
+<text x="284" y="343" class="s" font-size="12.5" fill="#bccada">3  brain_route override</text>
+<text x="546" y="343" class="m" font-size="12.5" fill="#eaf0f7" text-anchor="end">as set</text>
+<text x="284" y="364" class="s" font-size="12.5" fill="#bccada">4  model is not an agent</text>
+<text x="546" y="364" class="m" font-size="12.5" fill="#60a5fa" text-anchor="end">upstream</text>
+<text x="284" y="385" class="s" font-size="12.5" fill="#bccada">5  agent model, no task</text>
+<text x="546" y="385" class="m" font-size="12.5" fill="#f5b942" text-anchor="end">503</text>
+<text x="284" y="406" class="s" font-size="12.5" fill="#bccada">6  agent_roles says upstream</text>
+<text x="546" y="406" class="m" font-size="12.5" fill="#60a5fa" text-anchor="end">upstream</text>
+<text x="284" y="427" class="s" font-size="12.5" fill="#bccada">7  otherwise</text>
+<text x="546" y="427" class="m" font-size="12.5" fill="#2dd4bf" text-anchor="end">agent route</text>
+</svg>

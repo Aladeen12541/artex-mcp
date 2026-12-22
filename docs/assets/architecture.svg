@@ -1,0 +1,90 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 600" width="1000" height="600" role="img" aria-labelledby="title desc">
+<title id="title">artex-mcp architecture</title>
+<desc id="desc">Agents (Claude Code, Codex, Hermes) call artex-mcp's MCP port, 127.0.0.1:8795, with a bearer token. ARTEX's panel sends the model calls of tasks on an MCP profile to artex-mcp's model port, 8790, with the X-Artex-Session header; that port is never published. Inside artex-mcp a broker joins the two ports: pending turns, leases and routes. artex-mcp calls ARTEX's REST API as the ARTEX user artex-mcp, reads ARTEX's Postgres through read-only views as the role artex_brain_ro, sends the turns no agent serves to one upstream provider, and keeps metadata in a turn log.</desc>
+<style>
+.s{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif}
+.m{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.b{font-weight:700}
+</style>
+<rect x="1.5" y="1.5" width="997" height="597" rx="24" fill="#0f1a2b" stroke="#2c3d57" stroke-width="3"/>
+<defs>
+<marker id="ah-teal" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#2dd4bf"/></marker>
+<marker id="ah-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#f5b942"/></marker>
+<marker id="ah-sky" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#60a5fa"/></marker>
+<marker id="ah-line" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#6b809b"/></marker>
+</defs>
+<text x="28" y="46" class="s b" font-size="21" fill="#eaf0f7">Where artex-mcp sits</text>
+<text x="28" y="70" class="s" font-size="14" fill="#93a6bd">Agents on one side, ARTEX on the other. ARTEX still runs every tool call.</text>
+<rect x="24" y="150" width="168" height="236" rx="12" fill="#0f2e30" stroke="#2dd4bf" stroke-width="2"/>
+<text x="40" y="180" class="s b" font-size="17" fill="#2dd4bf">Your agents</text>
+<rect x="38" y="198" width="140" height="38" rx="19" fill="#16243a" stroke="#34485f" stroke-width="1.5"/>
+<text x="108.0" y="223" class="s" font-size="15" fill="#eaf0f7" text-anchor="middle">Claude Code</text>
+<rect x="38" y="248" width="140" height="38" rx="19" fill="#16243a" stroke="#34485f" stroke-width="1.5"/>
+<text x="108.0" y="273" class="s" font-size="15" fill="#eaf0f7" text-anchor="middle">Codex</text>
+<rect x="38" y="298" width="140" height="38" rx="19" fill="#16243a" stroke="#34485f" stroke-width="1.5"/>
+<text x="108.0" y="323" class="s" font-size="15" fill="#eaf0f7" text-anchor="middle">Hermes</text>
+<text x="108.0" y="368" class="s" font-size="13" fill="#93a6bd" text-anchor="middle">one token per agent</text>
+<rect x="300" y="96" width="356" height="352" rx="16" fill="#122035" stroke="#bccada" stroke-width="2"/>
+<text x="316" y="128" class="m b" font-size="21" fill="#eaf0f7">artex-mcp</text>
+<text x="640" y="127" class="s" font-size="13" fill="#93a6bd" text-anchor="end">one binary, two ports</text>
+<rect x="316" y="148" width="156" height="136" rx="12" fill="#0f2e30" stroke="#2dd4bf" stroke-width="2"/>
+<text x="328" y="174" class="s b" font-size="16" fill="#2dd4bf">MCP port</text>
+<text x="328" y="198" class="m" font-size="14" fill="#eaf0f7">:8795  /mcp</text>
+<text x="328" y="222" class="s" font-size="13" fill="#bccada">tools, prompts</text>
+<text x="328" y="244" class="s" font-size="13" fill="#bccada">/status page</text>
+<text x="328" y="268" class="s" font-size="13" fill="#93a6bd">host 127.0.0.1 only</text>
+<rect x="484" y="148" width="156" height="136" rx="12" fill="#30260f" stroke="#f5b942" stroke-width="2"/>
+<text x="496" y="174" class="s b" font-size="16" fill="#f5b942">model port</text>
+<text x="496" y="198" class="m" font-size="14" fill="#eaf0f7">:8790  /v1</text>
+<text x="496" y="222" class="s" font-size="13" fill="#bccada">OpenAI-compatible</text>
+<text x="496" y="244" class="s" font-size="13" fill="#bccada">for ARTEX only</text>
+<text x="496" y="268" class="s" font-size="13" fill="#93a6bd">never published</text>
+<rect x="316" y="304" width="324" height="62" rx="12" fill="#16243a" stroke="#34485f" stroke-width="2"/>
+<text x="478.0" y="330" class="s b" font-size="16" fill="#eaf0f7" text-anchor="middle">broker</text>
+<text x="478.0" y="352" class="s" font-size="13" fill="#bccada" text-anchor="middle">pending turns · leases · routes</text>
+<path d="M394.0 284 V304" stroke="#6b809b" stroke-width="3" fill="none"/>
+<path d="M562.0 284 V304" stroke="#6b809b" stroke-width="3" fill="none"/>
+<rect x="316" y="380" width="324" height="54" rx="12" fill="#16243a" stroke="#34485f" stroke-width="2" stroke-dasharray="5 4"/>
+<text x="330" y="402" class="s b" font-size="14" fill="#eaf0f7">turn log</text>
+<text x="330" y="422" class="m" font-size="13" fill="#93a6bd">/data/turnlog.db · metadata only</text>
+<rect x="796" y="120" width="180" height="290" rx="12" fill="#30260f" stroke="#f5b942" stroke-width="2"/>
+<text x="812" y="152" class="s b" font-size="19" fill="#f5b942">ARTEX</text>
+<text x="812" y="176" class="m" font-size="14" fill="#eaf0f7">panel :8787</text>
+<text x="812" y="212" class="s" font-size="13" fill="#bccada">goals, planner,</text>
+<text x="812" y="232" class="s" font-size="13" fill="#bccada">workers, main agent</text>
+<text x="812" y="274" class="s" font-size="13" fill="#bccada">runs every tool call</text>
+<text x="812" y="294" class="s" font-size="13" fill="#bccada">with its own scope,</text>
+<text x="812" y="314" class="s" font-size="13" fill="#bccada">sandbox, egress</text>
+<text x="812" y="334" class="s" font-size="13" fill="#bccada">and approvals</text>
+<text x="812" y="392" class="s" font-size="13" fill="#93a6bd">unmodified</text>
+<path d="M194 206 H313" fill="none" stroke="#2dd4bf" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#ah-teal)"/>
+<text x="246.0" y="194" class="s" font-size="13" fill="#bccada" text-anchor="middle">MCP (HTTP)</text>
+<text x="246.0" y="230" class="s" font-size="13" fill="#93a6bd" text-anchor="middle">Bearer token</text>
+<path d="M794 206 H643" fill="none" stroke="#f5b942" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#ah-amber)"/>
+<text x="726.0" y="194" class="s" font-size="13" fill="#bccada" text-anchor="middle">model calls</text>
+<text x="726.0" y="230" class="m" font-size="13" fill="#93a6bd" text-anchor="middle">X-Artex-Session</text>
+<path d="M658 335 H793" fill="none" stroke="#6b809b" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#ah-line)"/>
+<text x="726.0" y="323" class="s" font-size="13" fill="#bccada" text-anchor="middle">REST API</text>
+<text x="726.0" y="359" class="s" font-size="13" fill="#93a6bd" text-anchor="middle">as user artex-mcp</text>
+<rect x="776" y="472" width="200" height="96" rx="12" fill="#16243a" stroke="#34485f" stroke-width="2"/>
+<text x="792" y="500" class="s b" font-size="15" fill="#eaf0f7">ARTEX Postgres</text>
+<text x="792" y="524" class="m" font-size="13" fill="#bccada">views brain_ro.*</text>
+<text x="792" y="546" class="m" font-size="13" fill="#bccada">role artex_brain_ro</text>
+<path d="M886.0 412 V470" stroke="#6b809b" stroke-width="2" fill="none"/>
+<path d="M642 450 V520 H773" fill="none" stroke="#6b809b" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="7 5" marker-end="url(#ah-line)"/>
+<text x="722.0" y="508" class="s" font-size="13" fill="#bccada" text-anchor="middle">read-only SQL</text>
+<rect x="384" y="488" width="252" height="80" rx="12" fill="#132a49" stroke="#60a5fa" stroke-width="2"/>
+<text x="400" y="518" class="s b" font-size="15" fill="#60a5fa">upstream provider</text>
+<text x="400" y="542" class="s" font-size="13" fill="#bccada">OpenAI-compatible</text>
+<text x="620" y="542" class="s" font-size="13" fill="#93a6bd" text-anchor="end">e.g. DeepSeek</text>
+<path d="M534 450 V485" fill="none" stroke="#60a5fa" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#ah-sky)"/>
+<text x="522" y="474" class="s" font-size="13" fill="#bccada" text-anchor="end">turns no agent serves</text>
+<rect x="28" y="432" width="16" height="16" rx="4" fill="#2dd4bf"/>
+<text x="54" y="445" class="s" font-size="13" fill="#bccada">agent side</text>
+<rect x="28" y="458" width="16" height="16" rx="4" fill="#f5b942"/>
+<text x="54" y="471" class="s" font-size="13" fill="#bccada">ARTEX side</text>
+<rect x="28" y="484" width="16" height="16" rx="4" fill="#60a5fa"/>
+<text x="54" y="497" class="s" font-size="13" fill="#bccada">upstream</text>
+<line x1="28" y1="518" x2="44" y2="518" stroke="#6b809b" stroke-width="2.5" stroke-dasharray="5 4"/>
+<text x="54" y="523" class="s" font-size="13" fill="#bccada">read-only</text>
+</svg>
