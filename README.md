@@ -1,33 +1,27 @@
 <p align="center">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-dark.svg">
-  <img src="docs/assets/hero-light.svg" alt="artex-mcp: MCP control and brain port for ARTEX. A telephone switchboard on which an amber cord writes artex, its plug is the hyphen, and a teal cord writes mcp and runs to an agent" width="100%">
+  <img src="docs/assets/hero-light.svg" alt="artex-mcp, an MCP server for ARTEX. ARTEX makes the calls, your agent picks up. Two windows from a real run: Claude Code answers the planner's turn with prove_goal and ARTEX marks the goal as met; artex_review passes the goal and warns about one fact" width="100%">
 </picture>
 </p>
 
 <p align="center">
-  <b>ARTEX makes the calls. Your agent picks up.</b><br>
-  Let Claude Code, Codex or Hermes drive the pentest platform, think for it, and check its work.
-</p>
-
-<p align="center">
   <a href="https://github.com/Aladeen12541/artex-mcp/actions/workflows/ci.yml"><img src="https://github.com/Aladeen12541/artex-mcp/actions/workflows/ci.yml/badge.svg" alt="ci"></a>
-  <img src="https://img.shields.io/badge/e2e-13%2F13%20on%202026--12--22-0f766e?labelColor=1f2a37" alt="end-to-end suite: 13 of 13 passed on 2026-12-22">
-  <img src="https://img.shields.io/badge/tested%20with-Claude%20Code%20%C2%B7%20Codex%20%C2%B7%20Hermes-0f766e?labelColor=1f2a37" alt="tested with Claude Code, Codex and Hermes">
+  <img src="https://img.shields.io/badge/e2e-13%2F13%20on%202026--12--22-0a7ea4?labelColor=0e141f" alt="end-to-end suite: 13 of 13 passed on 2026-12-22">
+  <img src="https://img.shields.io/badge/tested%20with-Claude%20Code%20%C2%B7%20Codex%20%C2%B7%20Hermes-0a7ea4?labelColor=0e141f" alt="tested with Claude Code, Codex and Hermes">
   <br>
-  <img src="https://img.shields.io/badge/go-1.26.3-b45309?labelColor=1f2a37&amp;logo=go&amp;logoColor=white" alt="Go 1.26.3">
-  <img src="https://img.shields.io/badge/MCP%20Go%20SDK-v1.9.1-b45309?labelColor=1f2a37" alt="MCP Go SDK v1.9.1">
-  <img src="https://img.shields.io/badge/MCP-streamable%20HTTP-2563c9?labelColor=1f2a37" alt="MCP over streamable HTTP">
-  <img src="https://img.shields.io/badge/image-distroless%20%C2%B7%20UID%2065532-2563c9?labelColor=1f2a37" alt="container image: distroless, UID 65532">
+  <img src="https://img.shields.io/badge/go-1.26.3-232d3e?labelColor=0e141f&amp;logo=go&amp;logoColor=white" alt="Go 1.26.3">
+  <img src="https://img.shields.io/badge/MCP%20Go%20SDK-v1.9.1-232d3e?labelColor=0e141f" alt="MCP Go SDK v1.9.1">
+  <img src="https://img.shields.io/badge/MCP-streamable%20HTTP-232d3e?labelColor=0e141f" alt="MCP over streamable HTTP">
+  <img src="https://img.shields.io/badge/image-distroless%20%C2%B7%20UID%2065532-232d3e?labelColor=0e141f" alt="container image: distroless, UID 65532">
 </p>
 
 [ARTEX](https://github.com/BaaRai/ARTEX) is an autonomous pentest platform.
-Whenever one of its roles has to think, it makes a model call. artex-mcp is the
-switchboard on that line. It puts the call through to a coding agent (Claude
-Code, Codex or Hermes), and it gives that agent the tools to **drive** ARTEX
-tasks, **be the brain** that answers ARTEX's model calls, and **review** what a
-run did. It is one Go binary with two ports: an MCP port for your agents, and an
-OpenAI-compatible model port that only ARTEX calls.
+Whenever one of its roles has to think, it makes a model call. artex-mcp lets a
+coding agent (Claude Code, Codex or Hermes) answer that call, and gives the
+agent the tools to **drive** ARTEX tasks, **be the brain** behind them, and
+**review** what a run did. It is one Go binary with two ports: an MCP port for
+your agents, and an OpenAI-compatible model port that only ARTEX calls.
 
 > [!NOTE]
 > artex-mcp is a separate add-on for [ARTEX](https://github.com/BaaRai/ARTEX),
@@ -92,21 +86,21 @@ OpenAI-compatible model port that only ARTEX calls.
 
 <p align="center">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/chapter-1-dark.svg">
-  <img src="docs/assets/chapter-1-light.svg" alt="Part 1: The idea" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/part-1-dark.svg">
+  <img src="docs/assets/part-1-light.svg" alt="Part 1: The idea" width="100%">
 </picture>
 </p>
 
 ## What it does
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/jobs-dark.svg">
+  <img src="docs/assets/jobs-light.svg" alt="Three jobs. Drive it: create and steer tasks. Be its brain: answer the model calls of its roles. Review its work: read the evidence and a computed audit" width="100%">
+</picture>
+
 <table>
 <tr>
 <td width="33%" valign="top">
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/drive-dark.svg">
-  <img src="docs/assets/drive-light.svg" alt="A selector knob with the positions pause, resume, wake and extend" width="100%">
-</picture>
 
 **Drive it**
 
@@ -117,11 +111,6 @@ Create a task, pause or resume it, extend its timeout, add and edit goals, talk 
 </td>
 <td width="33%" valign="top">
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/brain-dark.svg">
-  <img src="docs/assets/brain-light.svg" alt="Four lit jacks named goals, planner, worker and main, all plugged in to one agent" width="100%">
-</picture>
-
 **Be its brain**
 
 ARTEX sends a role's model call (goals, planner, worker, main agent) to artex-mcp, and your agent answers it. ARTEX then runs the tool calls in that answer as it would for any model: same scope rules, sandbox, egress policy and human approvals.
@@ -130,11 +119,6 @@ ARTEX sends a role's model call (goals, planner, worker, main agent) to artex-mc
 
 </td>
 <td width="33%" valign="top">
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/review-dark.svg">
-  <img src="docs/assets/review-light.svg" alt="A printed strip with the seven checks of artex_review: six pass, one warns" width="100%">
-</picture>
 
 **Review its work**
 
@@ -166,7 +150,7 @@ agent is online. Which turns go where is set per role; see
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/job-dark.svg">
-  <img src="docs/assets/job-light.svg" alt="Chart of one real task. Claude Code answered ten turns in 65 seconds: goals 2, planner 3, worker 3, planner 2. The goal was proven after 62 seconds." width="100%">
+  <img src="docs/assets/job-light.svg" alt="Chart of one real task. Claude Code answered ten turns in 65 seconds: goals 2, planner 3, worker 3, planner 2. The goal was proven after 62 seconds" width="100%">
 </picture>
 
 This is a recording, not a mock-up. In the lab, Claude Code created a task with
@@ -238,7 +222,7 @@ the lease test short. E5's six minutes are ARTEX's failover delay; see
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/wiring-dark.svg">
-  <img src="docs/assets/wiring-light.svg" alt="Wiring of artex-mcp: agents on the MCP port, ARTEX on the model port, the broker and turn log between them, ARTEX's REST API and Postgres, and the upstream provider" width="100%">
+  <img src="docs/assets/wiring-light.svg" alt="How artex-mcp is wired: agents on the MCP port, ARTEX on the model port, the broker and turn log between them, ARTEX's REST API and Postgres, and the upstream provider" width="100%">
 </picture>
 
 <details>
@@ -263,7 +247,7 @@ A task in ARTEX uses the profile "Claude Code (MCP)": model
 a completion:
 
 ```mermaid
-%%{init: {"themeVariables": {"noteBkgColor": "#fdebc8", "noteTextColor": "#3b2a07", "noteBorderColor": "#d98a12", "actorBkg": "#0f766e", "actorTextColor": "#ffffff", "actorBorder": "#2dd4bf", "clusterBkg": "#8b9bab1c", "clusterBorder": "#8b9bab88"}}}%%
+%%{init: {"themeVariables": {"noteBkgColor": "#131d47", "noteTextColor": "#f3f6fb", "noteBorderColor": "#3a4c8f", "actorBkg": "#0b3f57", "actorTextColor": "#ffffff", "actorBorder": "#14bdf2", "clusterBkg": "#8b9bab14", "clusterBorder": "#8b9bab88"}}}%%
 sequenceDiagram
     autonumber
     participant A as Agent (claude-code)
@@ -340,7 +324,7 @@ SERVING RULES — you are ARTEX's brain for this session:
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/routing-dark.svg">
-  <img src="docs/assets/routing-light.svg" alt="Where one model call goes: the route switch sends it to an agent or to the upstream provider; if no agent answers, on_absent decides between fail, upstream and wait" width="100%">
+  <img src="docs/assets/routing-light.svg" alt="Where one model call goes: the route sends it to an agent or to the upstream provider; if no agent answers, on_absent decides between fail, upstream and wait" width="100%">
 </picture>
 
 `artex-mcp setup` creates these ARTEX LLM profiles:
@@ -439,10 +423,10 @@ stateDiagram-v2
     OnAbsent --> [*]: fail or upstream
     Pinned --> [*]: forgotten
 
-    classDef agent fill:#0f766e,stroke:#2dd4bf,color:#ffffff
-    classDef artexside fill:#92400e,stroke:#f5b942,color:#ffffff
-    classDef upside fill:#1d4ed8,stroke:#60a5fa,color:#ffffff
-    classDef stop fill:#3f3f46,stroke:#a1a1aa,color:#ffffff
+    classDef agent fill:#0b4a66,stroke:#14bdf2,color:#ffffff
+    classDef artexside fill:#7a3b12,stroke:#ff8b3e,color:#ffffff
+    classDef upside fill:#26337a,stroke:#8290e8,color:#ffffff
+    classDef stop fill:#2a3140,stroke:#7d889b,color:#ffffff
     class Leased agent
     class Queued,Requeued artexside
     class Pinned upside
@@ -469,8 +453,8 @@ stateDiagram-v2
 
 <p align="center">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/chapter-2-dark.svg">
-  <img src="docs/assets/chapter-2-light.svg" alt="Part 2: Get it running" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/part-2-dark.svg">
+  <img src="docs/assets/part-2-light.svg" alt="Part 2: Get it running" width="100%">
 </picture>
 </p>
 
@@ -715,8 +699,8 @@ artex-mcp skill export --format claude-plugin --out ./artex-plugin  # then: clau
 
 <p align="center">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/chapter-3-dark.svg">
-  <img src="docs/assets/chapter-3-light.svg" alt="Part 3: Use it" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/part-3-dark.svg">
+  <img src="docs/assets/part-3-light.svg" alt="Part 3: Use it" width="100%">
 </picture>
 </p>
 
@@ -1098,8 +1082,8 @@ lists every message artex-mcp returns, with its fix.
 
 <p align="center">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/chapter-4-dark.svg">
-  <img src="docs/assets/chapter-4-light.svg" alt="Part 4: Look it up" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/part-4-dark.svg">
+  <img src="docs/assets/part-4-light.svg" alt="Part 4: Look it up" width="100%">
 </picture>
 </p>
 
@@ -1118,7 +1102,7 @@ needs in ARTEX and records it in a state directory (`--state-dir`, mode
 | profiles file | `profiles.json`: profile id, name, model and label |
 
 ```mermaid
-%%{init: {"themeVariables": {"noteBkgColor": "#fdebc8", "noteTextColor": "#3b2a07", "noteBorderColor": "#d98a12", "actorBkg": "#0f766e", "actorTextColor": "#ffffff", "actorBorder": "#2dd4bf", "clusterBkg": "#8b9bab1c", "clusterBorder": "#8b9bab88"}}}%%
+%%{init: {"themeVariables": {"noteBkgColor": "#131d47", "noteTextColor": "#f3f6fb", "noteBorderColor": "#3a4c8f", "actorBkg": "#0b3f57", "actorTextColor": "#ffffff", "actorBorder": "#14bdf2", "clusterBkg": "#8b9bab14", "clusterBorder": "#8b9bab88"}}}%%
 flowchart LR
     subgraph A["setup apply, after setup preview"]
         direction TB
@@ -1139,13 +1123,13 @@ flowchart LR
     end
     A ~~~ R
 
-    classDef artexside fill:#92400e,stroke:#f5b942,color:#ffffff
+    classDef artexside fill:#7a3b12,stroke:#ff8b3e,color:#ffffff
     classDef stopc fill:#3f3f46,stroke:#a1a1aa,color:#ffffff
-    classDef agent fill:#0f766e,stroke:#2dd4bf,color:#ffffff
+    classDef agent fill:#0b4a66,stroke:#14bdf2,color:#ffffff
     class stop,left stopc
     class verify,removed agent
     class start artexside
-    classDef default fill:#334155,stroke:#94a3b8,color:#ffffff
+    classDef default fill:#151c29,stroke:#5b6a82,color:#ffffff
 ```
 
 <details>
@@ -1646,6 +1630,6 @@ model name contains "deepseek", and "Upstream (via MCP)" otherwise.
 <p align="center">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/closing-dark.svg">
-  <img src="docs/assets/closing-light.svg" alt="Call complete: the amber and the teal cord, unplugged" width="100%">
+  <img src="docs/assets/closing-light.svg" alt="Pick up the next call: brain_next wait_s=40" width="100%">
 </picture>
 </p>
