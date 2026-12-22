@@ -26,7 +26,7 @@ How each `brain` value sets the chain:
 | `brain` | Chain | Where the turns go |
 |---|---|---|
 | `self` | Your profile (model `agent:<label>`) | Goals, planner, worker and mainagent turns come to you. |
-| `self_then_upstream` | Your profile, then the upstream profile (model `upstream`) | Turns come to you. With the default `on_absent: fail`, a turn that finds you absent gets HTTP 503 and ARTEX fails over to the upstream profile. |
+| `self_then_upstream` | Your profile, then the upstream profile (model `upstream`) | Turns come to you. With the default `on_absent: fail`, a turn that finds you absent gets HTTP 503; ARTEX retries it, and after 3 failed calls in a row on your profile it moves to the upstream profile. |
 | `upstream` | Only the upstream profile | Turns go to the upstream model, until you route roles to yourself with `brain_route`. |
 | `default`, or left out | ARTEX's default chain | Turns reach you only if that chain uses an artex-mcp profile. |
 

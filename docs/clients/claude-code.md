@@ -205,8 +205,9 @@ session that has no Bash or web tools allowed.
 - **Let the task continue without you:** before leaving, set
   `brain_route(task, on_absent="upstream")`. Otherwise, once you stop calling
   `brain_next` (after `routing.attach_window`, 90 s by default), new turns get
-  the configured `on_absent` (default `fail`: ARTEX fails over to the next
-  profile in the task's chain).
+  the configured `on_absent` (default `fail`: a 503, which ARTEX retries; after
+  3 failed calls in a row on the profile it moves to the next profile in the
+  task's chain).
 - **Stop turns coming to you:** in ARTEX, switch the task to another profile
   ("DeepSeek (via MCP)" or a direct one).
 - **Disconnect:** `claude mcp remove artex` (add `-s user` or `-s project` if
