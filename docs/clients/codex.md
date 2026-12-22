@@ -1,7 +1,9 @@
 # Codex with artex-mcp
 
-Written against Codex CLI 0.179.0. Status: **not yet verified end to end**
-against a running artex-mcp (plan §9.4); the checklist at the end is the test.
+Written against Codex CLI 0.179.0. Status: **verified end to end** on
+2026-12-21 with Codex 0.179.0 against the lab's artex-mcp (plan §9.4). Codex
+needs one extra setting, `default_tools_approval_mode` (see Connect). The
+result and the gaps found are at the end.
 
 ## What you need
 
@@ -42,8 +44,8 @@ codex mcp add artex --url http://127.0.0.1:8795/mcp --bearer-token-env-var ARTEX
 codex mcp get artex
 ```
 
-This writes the server to `~/.codex/config.toml`. Add the two timeouts by
-hand, so the entry reads:
+This writes the server to `~/.codex/config.toml`. By hand, add the two
+timeouts and the approval mode, so the entry reads:
 
 ```toml
 [mcp_servers.artex]
@@ -51,7 +53,20 @@ url = "http://127.0.0.1:8795/mcp"
 bearer_token_env_var = "ARTEX_MCP_TOKEN"
 startup_timeout_sec = 20
 tool_timeout_sec = 120
+default_tools_approval_mode = "approve"
 ```
+
+`default_tools_approval_mode = "approve"` lets Codex call artex tools without
+asking. Without it, every artex call that is not marked read-only needs
+approval. That includes `brain_next`, `brain_claim`, `brain_reply`,
+`brain_release`, `brain_route`, `artex_task_create` and `artex_control`.
+`codex exec` cannot ask, so it cancels these calls with "MCP tool call
+cancelled: interactive approval is unavailable in exec mode". Serving is then
+impossible. For a single run, pass
+`-c 'mcp_servers.artex.default_tools_approval_mode="approve"'` instead.
+
+Set this only for this server. artex-mcp still checks every call against
+the token's grants.
 
 Name the server `artex`. Tools appear as `mcp__artex__<tool>`, for example
 `mcp__artex__brain_next`; `/mcp` inside a session lists them.
@@ -66,10 +81,11 @@ values above leave margin. Results stay under about 20,000 characters
 
 ## Prompts
 
-Codex 0.179.0 has no menu for MCP prompts that we could find, so `drive`,
-`serve_session`, `review` and `new_task` are not offered as commands. The
-server's instructions carry the serving rules, and the steps below are the
-same playbooks; paste the one you need, for example:
+Codex 0.179.0 does not offer MCP prompts, so `drive`, `serve_session`,
+`review` and `new_task` are not available as commands. The 2026-12-21 run
+confirmed this: Codex's model reported that the client exposes no prompts.
+The server's instructions carry the serving rules, and the `artex` skill and
+the steps below hold the same playbooks. Paste the one you need, for example:
 
 > Drive ARTEX task 12 in hybrid mode with the artex tools: read it with
 > artex_task, set routes with brain_route (worker to upstream,
@@ -194,6 +210,14 @@ The serving rules, which the server also sends at the top of every
   start Codex with `--no-daemon` once to check.
 - **Calls time out:** raise `tool_timeout_sec`; artex-mcp itself never holds a
   call longer than 40 s plus network time.
+- **"MCP tool call cancelled: interactive approval is unavailable in exec
+  mode"**, or approval requests on every call: set
+  `default_tools_approval_mode = "approve"` (see Connect).
+- **The session starts without the artex tools, and Codex logs `MCP server
+  unavailable server_name="artex" reason="HTTP response error"`:** the token
+  is wrong, unset or revoked. artex-mcp answers such a token with HTTP 400
+  `oauth error: unknown token`, but Codex shows only this warning. Ask the
+  operator (`token list`), then set a new token in `ARTEX_MCP_TOKEN`.
 
 ## Acceptance checklist (plan §9.4)
 
@@ -206,4 +230,33 @@ The serving rules, which the server also sends at the top of every
 | Token revocation | operator: `token revoke --label codex`; call any tool | fails within a few seconds |
 | Serving | first session, step 6 | two turns answered; ARTEX shows the tool calls in the task's activity |
 
-Result: not yet run. Record the date, versions and any gap here when it is.
+Result: **passed** on 2026-12-21 with Codex 0.179.0 against the lab's
+artex-mcp, using a fresh `codex` token with `--create-tasks`.
+
+- **Setup.** One `codex exec --json` session (74 s, one turn with 14 artex
+  calls) did every check, and a tiny one ran after the revocation.
+- **Isolation.** `--ignore-user-config` kept `~/.codex/config.toml` out. The
+  model and the artex entry above were passed with `-m` and `-c`.
+- **Sandbox.** `--sandbox read-only` ran in a scratch git repository, with
+  the skill in `.agents/skills/artex`. Codex read the skill with `cat` inside
+  the sandbox; the artex calls ran outside it.
+- **First attempt.** It ran without `default_tools_approval_mode` and was
+  stopped. Only the read-only calls ran: `brain_status`, `artex_tasks`, and
+  the denied `artex_task`. The rest were cancelled as described in Connect.
+
+| Check | Observed |
+|---|---|
+| Authentication | connected. With the revoked token: `MCP server unavailable ... HTTP response error`, and no artex tools in the session |
+| Tool and prompt discovery | 23 tools; no prompts (gap, see Prompts) |
+| Permitted read | `brain_status` named the profile "Codex (MCP)". `artex_task` on the task it created; `artex_tasks` listed only that task |
+| Denied request | `artex_task` and `artex_control` (pause) on a task without a grant: one-line refusals, recorded as denied in the audit log |
+| Token revocation | right after `token revoke`, a new session had no artex tools; the same token got HTTP 400 `oauth error: unknown token` |
+| Serving | The model ran these calls in order: `artex_task_create` with `brain: "self"`; `brain_route` (planner, worker and main agent to the upstream); `brain_claim` on the goals session. It answered two turns with `brain_reply`: scope, constraint and goal tool calls, then a text reply that ended the turn. Last came `brain_release(to="upstream")`. The turn log shows both turns answered by `codex`. ARTEX's activity shows the three tool calls. The task finished `done` with its goal met |
+
+Gaps, with workarounds:
+
+- **Approvals:** artex calls need `default_tools_approval_mode = "approve"`.
+- **Prompts:** none. Use the skill or paste a playbook.
+- **Bad or revoked token:** it shows only as a startup warning. See
+  Troubleshooting.
+- **`--ignore-user-config`:** it also skips your model setting, so pass `-m`.

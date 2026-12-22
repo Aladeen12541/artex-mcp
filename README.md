@@ -344,6 +344,12 @@ Every client uses the same 23 tools (25 with `artex_sql` and
 `review`, `new_task`). Long polls (`wait_s`) are capped at 40 seconds, so
 every call returns within the clients' default timeouts.
 
+All three clients passed the end-to-end check (plan §9.4) on 2026-12-21:
+Claude Code 2.1.354, Codex 0.179.0 and Hermes v1.0.8. Each guide ends with
+its result and that client's gaps. Codex needs
+`default_tools_approval_mode = "approve"` for the artex server. Hermes needs
+the token in the profile's `.env`.
+
 ## Agent skill
 
 The binary embeds an agent skill, `skills/artex`, for Claude Code, Codex and
@@ -370,7 +376,12 @@ artex-mcp skill export --format claude-plugin --out ./artex-plugin  # then: clau
   then `docker compose up -d artex-mcp`.
 - **The client says it cannot authenticate, or gets HTTP 400**: the token is
   missing, mistyped or revoked. `token list` shows the labels; make a new one
-  with `token revoke` and `token add`.
+  with `token revoke` and `token add`. Each client shows this differently:
+  - **Claude Code** marks `artex` as failed with `oauth error: unknown token`.
+    Re-authenticating with `/mcp` does not help.
+  - **Codex** starts without the artex tools and logs `MCP server
+    unavailable ... HTTP response error`.
+  - **Hermes** fails each call with `Server returned an error response`.
 - **HTTP 403 "forbidden origin"**: a browser-based client sent an `Origin`
   header. Add that origin to `mcp.allowed_origins`.
 - **ARTEX reports 503 `agent_unavailable`**: no agent with access polled

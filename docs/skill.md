@@ -130,8 +130,22 @@ The skill uses the strictest subset of the three formats:
 - An edited file made `install` exit 1 and write nothing. `uninstall` kept the edited file and exited 1. `install --force` restored it.
 - Project scope in a scratch git repository wrote `.claude/skills/artex` and a shared `.agents/skills/artex`. Uninstalling `codex` kept the files for `hermes`, and `--client all` removed them.
 
+## Used in real sessions (2026-12-21)
+
+The plan §9.4 check asked each client, in a real model session, to load the skill and follow it. Each guide in `docs/clients/` has the details.
+
+- **Claude Code 2.1.354** loaded the skill with its `Skill` tool from a project's `.claude/skills/artex`. It read `references/operate.md` and `references/serving.md` with `Read`.
+- **Codex 0.179.0** found the skill in the repository's `.agents/skills/artex`. It read it with `cat` in its read-only sandbox.
+- **Hermes v1.0.8** loaded the skill and its reference files with `skill_view`, in a chat served by the gateway. They came from a temporary profile's `skills/`, which is the user-scope location (`$HERMES_HOME/skills`) for that profile.
+
+In each session, the model followed the skill to the end:
+
+1. created a task with `brain: "self"`;
+2. routed the other roles to the upstream;
+3. claimed the goals session and served two turns;
+4. released the session to the upstream.
+
 ## Not verified
 
-- No client was asked to use the skill: that would need a model call. Each client was only shown to discover and parse it.
-- Claude Code discovery of a plain (non-plugin) skill under `CLAUDE_CONFIG_DIR`: inferred from the skills-dir plugin probe, which reads the same directory.
-- Hermes picking up the skill in a running session: the CLI lists it, but no session was started.
+- Claude Code discovery of a plain (non-plugin) skill under `CLAUDE_CONFIG_DIR`: inferred from the skills-dir plugin probe, which reads the same directory. The real session used a project skill.
+- A real session that uses the Claude Code user-scope install (`~/.claude/skills`), the Claude Code plugin export, or the Codex user-scope install (`$CODEX_HOME/skills`). The sessions above used project copies for those clients.

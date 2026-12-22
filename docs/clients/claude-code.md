@@ -1,7 +1,8 @@
 # Claude Code with artex-mcp
 
-Written against Claude Code 2.1.353. Status: **not yet verified end to end**
-against a running artex-mcp (plan §9.4); the checklist at the end is the test.
+Written against Claude Code 2.1.353. Status: **verified end to end** on
+2026-12-21 with Claude Code 2.1.354 against the lab's artex-mcp (plan §9.4).
+The result and the gaps found are at the end.
 
 ## What you need
 
@@ -87,6 +88,10 @@ The four playbooks appear as slash commands; arguments follow the name:
 
 For example: `/mcp__artex__drive 12 hybrid`. The server's instructions, which
 Claude Code loads when it connects, repeat the serving rules.
+
+Only a person can run these prompts. The model cannot list or fetch MCP prompts
+itself (checked with 2.1.354). In a headless `claude -p` run, rely on the
+`artex` skill, or put the playbook in the prompt.
 
 ## First session
 
@@ -207,7 +212,12 @@ session that has no Bash or web tools allowed.
 - **Disconnect:** `claude mcp remove artex` (add `-s user` or `-s project` if
   you added it there), or delete the entry from `.mcp.json`.
 - **End all access:** the operator runs `token revoke --label claude-code`;
-  it takes effect within seconds.
+  it takes effect within seconds. Claude Code then shows the server as
+  failed: `artex (400): "Error POSTing to endpoint: oauth error: unknown
+  token"`. The word "oauth" comes from how artex-mcp answers 400 rather than
+  401, so Claude Code does not start an OAuth flow. Re-authenticating with
+  `/mcp` does not help: get a new token, set `ARTEX_MCP_TOKEN` and restart
+  Claude Code.
 
 ## Acceptance checklist (plan §9.4)
 
@@ -220,4 +230,32 @@ session that has no Bash or web tools allowed.
 | Token revocation | operator: `token revoke --label claude-code`; call any tool | fails within a few seconds |
 | Serving | first session, step 6 | two turns answered; ARTEX shows the tool calls in the task's activity |
 
-Result: not yet run. Record the date, versions and any gap here when it is.
+Result: **passed** on 2026-12-21 with Claude Code 2.1.354 against the lab's
+artex-mcp, using a fresh `claude-code` token with `--create-tasks`.
+
+- **Setup.** One headless session (`claude -p`, 49 s, 20 model turns) did
+  every check, and a second, tiny one ran after the revocation.
+- **Connection.** The server came from `--mcp-config` (the `.mcp.json` form
+  above, with the token taken from `ARTEX_MCP_TOKEN`) and
+  `--strict-mcp-config`.
+- **Isolation.** `--setting-sources project` kept user settings, hooks and
+  plugins out. The skill came from the project's `.claude/skills/artex`.
+- **Allowed tools.** Only the artex tools plus `Skill`, `Read` and
+  `ToolSearch`.
+
+| Check | Observed |
+|---|---|
+| Authentication | `artex` connected. With the revoked token: server failed, HTTP 400 `oauth error: unknown token` |
+| Tool and prompt discovery | 23 tools. The 4 prompts appear as slash commands; the model cannot call them |
+| Permitted read | `brain_status` named the profile "Claude Code (MCP)". `artex_task` on the task it created; `artex_tasks` listed only that task |
+| Denied request | `artex_task` and `artex_control` (pause) on a task without a grant: one-line refusals, recorded as denied in the audit log |
+| Token revocation | right after `token revoke`, a new session had no artex tools |
+| Serving | The model ran these calls in order: `artex_task_create` with `brain: "self"`; `brain_route` (planner, worker and main agent to the upstream); `brain_claim` on the goals session. It answered two turns with `brain_reply`: scope, constraint and goal tool calls, then a text reply that ended the turn. Last came `brain_release(to="upstream")`. The turn log shows both turns answered by `claude-code`. ARTEX's activity shows the three tool calls. The task finished `done` with its goal met |
+
+Gaps, with workarounds:
+
+- **Prompts:** see Prompts: the model cannot use them.
+- **Revoked token:** the error looks like an OAuth problem. See Dropping
+  out.
+- **`--setting-sources project`:** it also skips your user `model`
+  setting, so pass `--model` with it.
