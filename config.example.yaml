@@ -27,8 +27,9 @@ artex:
   password_env: ARTEX_MCP_PASSWORD
   # Environment variable holding the read-only Postgres DSN (role
   # artex_brain_ro, views in schema brain_ro). Set it to "" to run without the
-  # database: setup then skips the role, and artex_graph, artex_node and parts
-  # of artex_task and artex_events have less to show.
+  # database: setup then skips the role, artex_node refuses, artex_task counts
+  # intents instead of listing them, and artex_review skips 5 of its 7 checks.
+  # artex_graph and artex_events use the ARTEX API and are unaffected.
   ro_dsn_env: ARTEX_MCP_RO_DSN
   # Absolute path of ARTEX's Norma transcripts, mounted read-only. "" keeps the
   # artex_transcript tool off. The deployment files do not mount them.
@@ -66,8 +67,10 @@ routing:
   # applies. Must be below model_port.header_deadline.
   attach_timeout: 120s
   # What happens to an agent turn nobody serves:
-  #   fail     - 503 agent_unavailable; ARTEX retries, then fails over to the
-  #              next profile in the task's chain
+  #   fail     - 503 agent_unavailable; if the turn's stream is already open
+  #              (a claimed turn that went back to the queue), the stream is
+  #              cut instead. ARTEX retries the call, and moves to the next
+  #              profile in the task's chain after 3 failed calls in a row
   #   upstream - the configured upstream answers it
   #   wait     - hold the turn until an agent claims it; at
   #              model_port.header_deadline the response starts and
